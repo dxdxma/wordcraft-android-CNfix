@@ -1,0 +1,30 @@
+--- a/crates/ui-widgets/src/menu/popup.rs
++++ b/crates/ui-widgets/src/menu/popup.rs
+@@ -636,7 +636,7 @@
+             .focus(FocusPolicy::NONE)
+             .dismiss(Dismiss::new().outside(Outside::Keep))
+             .place(Place::anchored(Anchor::Parent, Side::Above, Align::Start));
+-        let props = ContainerProps::new().mount(Mount::Layer(overlay)).surface(SurfaceKind::Floating).pad(Pad::Control).sizing(Sizing::Content);
++        let props = ContainerProps::new().mount(Mount::Layer(overlay)).surface(SurfaceKind::Raised).pad(Pad::Control).sizing(Sizing::Content);
+         CompanionLayer { common: Common::new(), props, open: Bind::given(true) }.label(label).id_salt("menu-companion")
+     }
+ }
+--- a/crates/ui-widgets/src/tabs/strip.rs
++++ b/crates/ui-widgets/src/tabs/strip.rs
+@@ -1066,8 +1066,15 @@
+         for slot in &report.ends {
+             let Some(end) = self.trailing.get(slot.item) else { continue };
+             let enabled = end.enabled::<Self>(&**cx);
++            let mut bounds = flow.span(slot.start, slot.width);
++            // Keep Share aligned horizontally while clearing the top edge on Android.
++            if self.kind == TabKind::Ribbon && self.trailing.len() == 3 && slot.item == 2 {
++                let space = (bounds.height() - 24.0).clamp(0.0, 7.0);
++                bounds.min.y += space * (4.0 / 7.0);
++                bounds.max.y -= space * (3.0 / 7.0);
++            }
+             let part = cx
+-                .part(END.at(slot.item as u64), flow.span(slot.start, slot.width))
++                .part(END.at(slot.item as u64), bounds)
+                 .sense(Sense::CLICK | Sense::FOCUS)
+                 .priority(HitPriority::new(HitLevel::Edge, 0))
+                 .over()
