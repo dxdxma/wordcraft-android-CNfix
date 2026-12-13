@@ -60,6 +60,31 @@ jobs:
           cache-on-failure: true
           cache-workspace-crates: true
 
+      - name: Resolve the translation revision pinned by WordCraft
+        id: translations
+        run: |
+          revision=$(tr -d '[:space:]' < src/craft-i18n.rev)
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: storytold/craft-i18n
+          ref: ${{ steps.translations.outputs.revision }}
+          path: translations
+          persist-credentials: false
+          sparse-checkout: |
+            locales/zh-hans
+            locales/zh-hant
+            language-data
+      - name: Require Simplified and Traditional Chinese catalogs
+        run: |
+          for locale in zh-hans zh-hant; do
+            test -s "translations/locales/$locale/wordcraft.tsv"
+            test -s "translations/locales/$locale/common.tsv"
+          done
+          echo "CRAFT_I18N_DIR=$GITHUB_WORKSPACE/translations" >> "$GITHUB_ENV"
+          echo "CRAFT_I18N_REQUIRED=1" >> "$GITHUB_ENV"
+
       - name: Install Android SDK parts
         run: |
           SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
@@ -125,6 +150,18 @@ jobs:
           "$BT/apksigner" sign --ks ~/wordcraft-signing/key.p12 --ks-key-alias wordcraft \
             --ks-pass "file:$HOME/wordcraft-signing/password.txt" --out "$APK" "$B/aligned.apk"
           "$BT/apksigner" verify --verbose "$APK"
+          python3 - "$APK" <<'PY'
+          import os, sys, zipfile
+          from pathlib import Path
+          with zipfile.ZipFile(sys.argv[1]) as apk:
+              library = apk.read("lib/arm64-v8a/libwordcraft_android.so")
+          for locale in ("zh-hans", "zh-hant"):
+              for catalog in ("common.tsv", "wordcraft.tsv"):
+                  path = Path(os.environ["CRAFT_I18N_DIR"]) / "locales" / locale / catalog
+                  if path.read_bytes() not in library:
+                      raise SystemExit(f"Missing embedded catalog: {locale}/{catalog}")
+                  print(f"Verified {locale}/{catalog} in the signed APK")
+          PY
           echo "APK=$APK" >> "$GITHUB_ENV"
 
       - name: Upload the APK as a build artifact (publish unchecked - no release)
