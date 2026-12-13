@@ -1,0 +1,54 @@
+--- a/crates/ui-egui/src/chrome/title_bar.rs
++++ b/crates/ui-egui/src/chrome/title_bar.rs
+@@ -277,3 +277,4 @@
+ fn trailing(app: &mut WordApp, ui: &mut Ui, step: usize) -> Option<egui::Rect> {
+     let mut rects = vec![super::search::show(app, ui, step >= 2)];
++    #[cfg(not(target_os = "android"))]
+     if app.ui.show_discord {
+--- a/crates/ui-egui/src/ribbon.rs
++++ b/crates/ui-egui/src/ribbon.rs
+@@ -174,4 +174,10 @@
+     let mut collapsed = app.ui.ribbon_collapsed;
+     let context_open = std::cell::Cell::new(false);
++    // Reserve the touch gutter before the ribbon measures its overflow.
++    #[cfg(target_os = "android")]
++    {
++        let width = ui.available_width();
++        ui.set_max_width(width - (width * 0.025).min(12.0));
++    }
+     let out = Ribbon::new(tl!("Ribbon").to_string(), &tabs, Bind::given(app.ui.tab.clone()))
+         .trailing(&ends)
+--- a/crates/ui-egui/src/app/frame.rs
++++ b/crates/ui-egui/src/app/frame.rs
+@@ -91,3 +91,7 @@
+         self.chrome.page_total = if self.has_document() { self.session.layout().pages.len() } else { 0 };
++        #[cfg(target_os = "android")]
++        if !self.ui.backstage {
++            self.backstage_state.opened_at = None;
++        }
+         let window = self.windows.shown();
+         let stale = |app: &WordApp| app.windows.shown() != window;
+--- a/crates/ui-egui/src/backstage.rs
++++ b/crates/ui-egui/src/backstage.rs
+@@ -98,3 +98,5 @@
+ #[derive(Default)]
+ pub(crate) struct BackstageState {
++    #[cfg(target_os = "android")]
++    pub(crate) opened_at: Option<f64>,
+     /// Why the last attempt to open a recent document failed.
+@@ -168,3 +170,15 @@
+ pub(crate) fn show(ui: &mut Ui, cx: &mut BodyCx<'_>, app: &mut WordApp) {
+     let ctx = ui.ctx().clone();
++    #[cfg(target_os = "android")]
++    if app.has_document() && app.animations_on() && app.system_animations() {
++        let now = ctx.input(|input| input.time);
++        let start = *app.backstage_state.opened_at.get_or_insert(now);
++        let progress = ((now - start) / 0.18).clamp(0.0, 1.0) as f32;
++        if progress < 1.0 {
++            // Fade the page in place so touch targets never move during the transition.
++            let opacity = 1.0 - (1.0 - progress).powi(3);
++            ui.set_opacity(ui.opacity() * opacity);
++            ctx.request_repaint();
++        }
++    }
+     // No document open (#1129): only the pages that open or create one, and Options.
