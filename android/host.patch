@@ -2,7 +2,7 @@
 +++ b/apps/wordcraft-android/Cargo.toml
 @@ -12,3 +12,5 @@
  [dependencies]
-+craft = { workspace = true, features = ["ui-app", "dialogs", "window", "platform-clipboard"] }
++craft = { workspace = true, features = ["ui-app", "window", "platform-clipboard"] }
 +wordcraft-geom = { workspace = true }
  wordcraft-engine = { workspace = true }
  wordcraft-ui-egui = { workspace = true }
@@ -13,19 +13,109 @@
 -use std::sync::{Arc, Mutex, mpsc};
 +use std::sync::{Arc, Mutex};
  use std::time::{Duration, Instant};
-@@ -20,7 +20,75 @@
+@@ -20,7 +20,165 @@
  use wordcraft_engine::Session;
 -use wordcraft_ui_egui::paste_picture::ClipboardPicture;
 -use wordcraft_ui_egui::{FileDialogAnswer, FileDialogRequest, Services, UiState, WordApp};
 -
 -/// The answer channel of a file dialog that is open in Android's own picker.
 -static EXTERNAL: Mutex<Option<mpsc::Sender<FileDialogAnswer>>> = Mutex::new(None);
-+use craft::dialogs::service::{FilePanels, FileService};
-+use craft::host::{Files, Host, PickKind, Picked, Wake, target::ShellInfo};
++use craft::host::{FileError, Files, Host, NoPickFiles, PendingPick, PickId, PickKind, PickRequest, Picked, WriteIntent, target::ShellInfo};
++use std::path::Path;
++use std::collections::HashMap;
 +use craft::platform::clipboard::{Clipboard, ClipboardBackend, ClipboardError, ClipboardImage, Flavor, HTML, TEXT};
 +use craft::ui::{InstallSpec, shell::embed};
 +use craft::window::system::SystemWindows;
 +use wordcraft_ui_egui::{Services, WordApp, prefs::Prefs};
++
++#[derive(Default)]
++struct PickerState {
++    next: u64,
++    pending: Option<(PickId, PickRequest, Option<Vec<u8>>)>,
++    answers: HashMap<PickId, Picked>,
++    cancelled: bool,
++}
++
++#[derive(Default)]
++struct AndroidFiles {
++    disk: NoPickFiles,
++    state: Mutex<PickerState>,
++}
++
++impl AndroidFiles {
++    fn state(&self) -> std::sync::MutexGuard<'_, PickerState> {
++        self.state.lock().unwrap_or_else(|error| error.into_inner())
++    }
++
++    fn queue(&self, request: PickRequest, bytes: Option<Vec<u8>>) -> PickId {
++        let mut state = self.state();
++        state.next += 1;
++        let id = PickId(state.next);
++        if request.kind == PickKind::Folder || state.pending.is_some() {
++            state.answers.insert(id, Picked::Unavailable("Android file picker unavailable".into()));
++        } else {
++            state.pending = Some((id, request, bytes));
++        }
++        id
++    }
++
++    fn complete(&self, picked: Picked) {
++        let mut state = self.state();
++        let Some((id, _, bytes)) = state.pending.take() else { return };
++        if std::mem::take(&mut state.cancelled) {
++            return;
++        }
++        let answer = match (bytes, picked.first_path()) {
++            (Some(data), Some(path)) => match self.disk.write(&path, &data, WriteIntent::SaveAs) {
++                Ok(_) => Picked::Saved { path, file_type: None },
++                Err(error) => Picked::Failed(error.to_string()),
++            },
++            _ => picked,
++        };
++        state.answers.insert(id, answer);
++    }
++}
++
++impl Files for AndroidFiles {
++    fn pick(&self, request: PickRequest) -> PickId {
++        self.queue(request, None)
++    }
++
++    fn save(&self, request: PickRequest, bytes: Vec<u8>) -> PickId {
++        self.queue(request, Some(bytes))
++    }
++
++    fn take_answer(&self, id: PickId) -> Option<Picked> {
++        self.state().answers.remove(&id)
++    }
++
++    fn forget(&self, id: PickId) {
++        let mut state = self.state();
++        state.answers.remove(&id);
++        if state.pending.as_ref().is_some_and(|p| p.0 == id) {
++            state.cancelled = true;
++        }
++    }
++
++    fn pending_pick(&self) -> Option<PendingPick> {
++        self.state().pending.as_ref().map(|(_, request, _)| PendingPick {
++            request: request.clone(),
++            sheet: false,
++        })
++    }
++
++    fn read(&self, path: &Path) -> Result<Vec<u8>, FileError> {
++        self.disk.read(path)
++    }
++
++    fn write(&self, path: &Path, bytes: &[u8], intent: WriteIntent) -> Result<bool, FileError> {
++        self.disk.write(path, bytes, intent)
++    }
++
++    fn last_folder(&self, _: &str) -> Option<PathBuf> { None }
++    fn can_pick(&self) -> bool { true }
++    fn browser_saves(&self) -> bool { false }
++}
 +
 +struct AndroidClipboard(AndroidApp);
 +
@@ -94,20 +184,19 @@
 +    }
 +}
  
-@@ -127,3 +195,6 @@
+@@ -127,3 +285,5 @@
  struct App {
 -    word: WordApp,
 +    word: WordApp,
-+    files: Arc<FileService>,
-+    panels: FilePanels,
++    files: Arc<AndroidFiles>,
 +    picking: bool,
      android: AndroidApp,
-@@ -503,3 +574,3 @@
+@@ -503,3 +663,3 @@
          use egui::{Color32, RichText, Vec2};
 -        let dark = self.word.ui_is_dark();
 +        let dark = ui.visuals().dark_mode;
          let (bg, card, strong, weak, accent) = if dark {
-@@ -662,9 +733,30 @@
+@@ -662,9 +822,24 @@
          }
 -        if let Some(answer) = poll_pick(&self.android)
 -            && let Ok(mut waiting) = EXTERNAL.lock()
@@ -121,8 +210,6 @@
 +            let request = pending.request;
 +            let answer = if self.picking {
 +                poll_pick(&self.android)
-+            } else if request.kind == PickKind::Folder || request.fallback {
-+                None
 +            } else {
 +                let purpose = if request.kind == PickKind::OpenMany {
 +                    format!("multi:{}", request.purpose)
@@ -135,40 +222,36 @@
 +            };
 +            if let Some(picked) = answer {
 +                self.picking = false;
-+                if let Err(error) = self.files.answer_next(picked) {
-+                    log::warn!("Android picker: {error}");
-+                }
-+            }
-+            if !self.picking {
-+                self.panels.pump_with(self.word.dialog_host_mut(), Some(_frame));
++                self.files.complete(picked);
++                ctx.request_repaint();
 +            }
 +        }
 +        embed::logic(ctx, || self.word.close_decision());
          self.save_prefs();
-@@ -768,3 +860,3 @@
+@@ -768,3 +943,3 @@
          }
 -        self.word.raw_input_hook(ctx, raw);
 +        embed::before_input(ctx, |output| self.word.frame_input(output));
      }
-@@ -771,3 +863,4 @@
+@@ -771,3 +946,4 @@
      fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
 -        if self.welcome {
 +        embed::before_ui(ui.ctx(), _frame);
 +        if self.welcome {
              self.show_welcome(ui);
-@@ -842,3 +935,3 @@
+@@ -842,3 +1018,3 @@
  /// The picker's answer once it has closed: the path to open or save to, or cancelled.
 -fn poll_pick(app: &AndroidApp) -> Option<FileDialogAnswer> {
 +fn poll_pick(app: &AndroidApp) -> Option<Picked> {
      let answer = with_activity(app, |env, activity| {
-@@ -853,3 +946,5 @@
+@@ -853,3 +1029,5 @@
      // The paths picked, one per line; nothing at all means the dialog was cancelled.
 -    Some(Ok(answer.strip_prefix("OK\n").map(|paths| paths.split('\n').filter(|p| !p.is_empty()).map(str::to_string).collect()).unwrap_or_default()))
 +    let paths: Vec<PathBuf> = answer.strip_prefix("OK\n").unwrap_or_default()
 +        .lines().filter(|p| !p.is_empty()).map(PathBuf::from).collect();
 +    Some(if paths.is_empty() { Picked::Cancelled } else { Picked::Paths(paths) })
  }
-@@ -1040,9 +1135,2 @@
+@@ -1040,9 +1218,2 @@
  
 -/// A picture on Android's clipboard, as the file Java saved it in.
 -fn clipboard_picture(app: &AndroidApp) -> Option<ClipboardPicture> {
@@ -178,12 +261,12 @@
 -}
 -
  /// What kinds of things are on Android's clipboard (for "nothing to paste" messages).
-@@ -1178,3 +1266,3 @@
+@@ -1178,3 +1349,3 @@
              let region = wordcraft_ui_egui::i18n::system_region();
 -            let doc = wordcraft_engine::blank_document(&region);
 +            let doc = wordcraft_engine::doc::Document::new();
              let mut session = Session::new(doc);
-@@ -1181,42 +1269,5 @@
+@@ -1181,42 +1352,3 @@
              session.system_region = region;
 -            // Android's own picker; if it can't be shown, answer with an error and the app uses its own browser.
 -            let ctx = cc.egui_ctx.clone();
@@ -225,11 +308,9 @@
 -                ..Default::default()
 -            };
 -            let mut word = WordApp::new(session, services);
-+            let ctx = cc.egui_ctx.clone();
-+            let (files, panels) = FileService::new(Wake::new(move || ctx.request_repaint()));
-+            let files = Arc::new(files);
++            let files = Arc::new(AndroidFiles::default());
              // Interface settings and recent documents saved by an earlier run.
-@@ -1224,14 +1275,22 @@
+@@ -1224,14 +1356,22 @@
              let prefs_ok = prefs_path.is_some();
 -            if let Some(path) = &prefs_path
 -                && let Ok(bytes) = std::fs::read(path)
@@ -264,11 +345,10 @@
 +            let mut word = WordApp::new(session, Services::default()).with_host(Arc::new(host));
 +            word.apply_prefs(prefs);
              // Autosaved copies of unsaved documents, offered again after a crash or a swiped-away app.
-@@ -1256,3 +1315,6 @@
+@@ -1256,3 +1396,5 @@
                  android,
 -                prefs_path,
 +                files,
-+                panels,
 +                picking: false,
 +                prefs_path,
                  saved: Vec::new(),
