@@ -151,3 +151,28 @@ edit_android(java, anchor, anchor + """
         if (endEditor) android.os.Process.killProcess(android.os.Process.myPid());
     }
 """)
+
+# Huawei freeform windows need the system caption while the editor has focus.
+anchor = f'<activity android:name="{activity}"'
+edit_android(manifest, anchor, anchor + ' android:resizeableActivity="true"')
+edit_android(java, """        if (focused) {
+            getWindow().getDecorView().setSystemUiVisibility(""", """        if (focused) updateWindowChrome(isInMultiWindowMode());
+    }
+
+    @Override public void onMultiWindowModeChanged(boolean multi, android.content.res.Configuration config) {
+        super.onMultiWindowModeChanged(multi, config);
+        updateWindowChrome(multi);
+    }
+
+    private void updateWindowChrome(boolean multi) {
+        View decor = getWindow().getDecorView();
+        if (multi) {
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+            decor.setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                android.view.WindowInsetsController controller = getWindow().getInsetsController();
+                if (controller != null) controller.show(android.view.WindowInsets.Type.systemBars());
+            }
+            decor.requestApplyInsets();
+        } else {
+            getWindow().getDecorView().setSystemUiVisibility(""")
