@@ -121,12 +121,9 @@
 +    }
      if let Some(id) = choice.page.take() {
          go_to_page(app, id);
-@@ -217,4 +273,48 @@
-     if choice.discord.get() {
-         let _ = app.run("ui.discord", json!({}));
-+    }
-+}
-+
+@@ -220,4 +276,48 @@
+ }
+ 
 +#[cfg(target_os = "android")]
 +pub(crate) struct Departure {
 +    start: f64,
@@ -168,8 +165,11 @@
 +            }
 +        }
 +        ui.ctx().request_repaint();
-     }
- }
++    }
++}
++
+ /// The active page's body.
+ fn page_body(ui: &mut Ui, app: &mut WordApp, page: &str) {
 --- a/crates/ui-egui/src/chrome.rs
 +++ b/crates/ui-egui/src/chrome.rs
 @@ -26,4 +26,8 @@
