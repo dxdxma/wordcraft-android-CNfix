@@ -39,31 +39,9 @@ jobs:
           git -C "$RUNNER_TEMP/layer/overlay" apply "$GITHUB_WORKSPACE/port/android/host.patch"
           python3 "$RUNNER_TEMP/layer/apply_layer.py"
 
-      - name: Adjust the Android title bar and Share button spacing
+      - name: Apply Android title bar, ribbon and File screen adjustments
         working-directory: src
-        run: |
-          git apply <<'PATCH'
-          --- a/crates/ui-egui/src/chrome/title_bar.rs
-          +++ b/crates/ui-egui/src/chrome/title_bar.rs
-          @@ -277,3 +277,4 @@
-           fn trailing(app: &mut WordApp, ui: &mut Ui, step: usize) -> Option<egui::Rect> {
-               let mut rects = vec![super::search::show(app, ui, step >= 2)];
-          +    #[cfg(not(target_os = "android"))]
-               if app.ui.show_discord {
-          --- a/crates/ui-egui/src/ribbon.rs
-          +++ b/crates/ui-egui/src/ribbon.rs
-          @@ -174,4 +174,10 @@
-               let mut collapsed = app.ui.ribbon_collapsed;
-               let context_open = std::cell::Cell::new(false);
-          +    // Reserve the touch gutter before the ribbon measures its overflow.
-          +    #[cfg(target_os = "android")]
-          +    {
-          +        let width = ui.available_width();
-          +        ui.set_max_width(width - (width * 0.025).min(12.0));
-          +    }
-               let out = Ribbon::new(tl!("Ribbon").to_string(), &tabs, Bind::given(app.ui.tab.clone()))
-                   .trailing(&ends)
-          PATCH
+        run: git apply ../port/android/interface.patch
 
       - uses: actions/setup-java@v4
         with:
