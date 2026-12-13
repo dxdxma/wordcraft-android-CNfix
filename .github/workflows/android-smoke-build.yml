@@ -82,7 +82,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src
-          key: android-arm64
+          key: android-arm64-${{ hashFiles('port/android/widgets.patch') }}
           cache-on-failure: true
           cache-workspace-crates: true
 
@@ -141,6 +141,16 @@ jobs:
           export CARGO_PROFILE_RELEASE_OPT_LEVEL=1
           export CARGO_PROFILE_RELEASE_LTO=false
           export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+          # Patch the exact dependency resolved by this build, never a guessed cache path.
+          widgets=$(cargo metadata --format-version 1 --filter-platform "$TARGET" | python3 -c '
+          import json, sys
+          from pathlib import Path
+          [manifest] = [p["manifest_path"] for p in json.load(sys.stdin)["packages"] if p["name"] == "craft-ui-widgets"]
+          print(Path(manifest).parents[2])')
+          patch_file="$GITHUB_WORKSPACE/port/android/widgets.patch"
+          if ! git -C "$widgets" apply --reverse --check "$patch_file" 2>/dev/null; then
+            git -C "$widgets" apply "$patch_file"
+          fi
           cargo build -p wordcraft-android --target "$TARGET" --release -j 3
 
       - name: Package and check Android app
