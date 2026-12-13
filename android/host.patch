@@ -257,17 +257,17 @@
 -            self.ime_wanted = wants;
 -            show_keyboard(&self.android, wants);
 -        }
-+        let tapped = std::mem::take(&mut self.touch.tapped);
 +        let ctx = ui.ctx();
-+        let editing_page = !self.word.ui.backstage && self.word.canvas.focused(ctx);
-+        let on_page = editing_page && ctx.input(|input| input.pointer.interact_pos())
-+            .is_some_and(|pos| self.word.canvas.contains(pos));
-+        let wants = IME_BRIDGE && (ctx.output(|output| output.ime.is_some())
-+            || (editing_page && (self.ime_wanted || (tapped && on_page))));
-+        if wants != self.ime_wanted || (wants && tapped) {
-+            self.ime_wanted = wants;
-+            show_keyboard(&self.android, wants);
-+        }
++        let page_visible = !self.word.ui.backstage && self.word.dialog_host_mut().is_empty();
++        let editing_page = page_visible && self.word.canvas.focused(ctx);
++        android_keyboard::note(ctx, android_keyboard::Page {
++            canvas: self.word.canvas.canvas_id(),
++            tapped: std::mem::take(&mut self.touch.tapped),
++            editable: editing_page,
++            rect: self.word.canvas.canvas_rect(),
++        });
++        // The keyboard plugin handles ordinary fields at end of frame.
++        let wants = IME_BRIDGE && editing_page;
          if wants {
 @@ -842,3 +1018,3 @@
  /// The picker's answer once it has closed: the path to open or save to, or cancelled.

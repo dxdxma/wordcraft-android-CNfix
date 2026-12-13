@@ -10,9 +10,9 @@ patch = layer / "winit-patch"
 patch.mkdir(exist_ok=True)
 (patch / "input_state.rs").write_bytes((vendor / "input_state.rs").read_bytes())
 
-# Reuse only the mouse adapter from CraftWord. Retain the upstream keyboard and IME code.
+# Use CraftWord mouse and modifier helpers against the pinned upstream winit.
 adapter = (vendor / "mod.rs").read_text()
-start = adapter.index("                let pointer = motion_event.pointers().next();")
+start = adapter.index("                let mods = input_state::modifiers(motion_event.meta_state().0, None);")
 end = adapter.index("                let phase = match motion_event.action()", start)
 mouse = adapter[start:end]
 if not all(x in mouse for x in ("ToolType::Mouse", "MouseInput", "MouseWheel", "return input_status")):
@@ -44,6 +44,40 @@ def adapt_mouse(mod):
                     self.mouse_buttons = 0;
                     self.mouse_inside = false;
 """)
+    # Emit modifier changes before each key so egui sees the chord, including Ctrl+A.
+    text = insert_once(text, "    pending_redraw: bool,", "    modifiers: crate::keyboard::ModifiersState,\n")
+    text = insert_once(text, "            pending_redraw: false,",
+                       "            modifiers: crate::keyboard::ModifiersState::empty(),\n")
+    text = insert_once(text, "                        let key_char = keycodes::character_map_and_combine_key(", """
+                        let mods = input_state::modifiers(key.meta_state().0,
+                            Some((keycode.into(), state == event::ElementState::Pressed)));
+                        if mods != self.modifiers {
+                            self.modifiers = mods;
+                            callback(event::Event::WindowEvent {
+                                window_id: window::WindowId(WindowId),
+                                event: event::WindowEvent::ModifiersChanged(mods.into()),
+                            }, self.window_target());
+                        }
+""")
+    text = insert_once(text, "                    HAS_FOCUS.store(false, Ordering::Relaxed);", """
+                    self.modifiers = crate::keyboard::ModifiersState::empty();
+                    callback(event::Event::WindowEvent {
+                        window_id: window::WindowId(WindowId),
+                        event: event::WindowEvent::ModifiersChanged(self.modifiers.into()),
+                    }, self.window_target());
+""")
+    # WordCraft's Java input connection owns soft keyboard visibility. Keep focus
+    # and IME composition notifications, but don't show the system IME a second time.
+    native_ime = """    pub fn set_ime_allowed(&self, allowed: bool) {
+        if allowed {
+            self.app.show_soft_input(true);
+        } else {
+            self.app.hide_soft_input(true);
+        }
+    }"""
+    if text.count(native_ime) != 1:
+        raise RuntimeError("Review Android native IME hook")
+    text = text.replace(native_ime, "    pub fn set_ime_allowed(&self, _allowed: bool) {}")
     mod.write_text(text)
 
 # Inject before the driver's existing vendoring and workspace registration.
@@ -456,3 +490,45 @@ edit_android(title, anchor, anchor + """
 edit_android(title, ".glyphs(GlyphRole::Tool).enabled(enabled);", ".glyphs(GlyphRole::Tool).enabled(enabled && !consumed);")
 anchor = "            let out = button.show(ui);\n            rects.push(out.response.rect);"
 edit_android(title, anchor, anchor + "\n            history_hold(app, ui, id, &out.response, enabled);")
+
+# Ordinary fields publish their final IME owner after App::ui returns.
+Path(host).with_name("android_keyboard.rs").write_bytes(Path(__file__).with_name("android_keyboard.rs").read_bytes())
+edit_android(host, "mod font_batch;", "mod font_batch;\nmod android_keyboard;")
+anchor = "            let mut word = WordApp::new(session, Services::default()).with_host(Arc::new(host));"
+edit_android(host, anchor, "            cc.egui_ctx.add_plugin(android_keyboard::Keyboard::new(android.clone()));\n" + anchor)
+edit_android(host, "    ime_wanted: bool,\n", "")
+edit_android(host, "                ime_wanted: false,\n", "")
+edit_android(host, "The on-screen keyboard is wanted by the app; and the theme last written", "The theme last written")
+anchor = '        let page = ctx.data(|d| d.get_temp::<Option<(egui::Rect, bool)>>(egui::Id::new("android.page_rect"))).flatten();'
+edit_android(host, anchor, """        // A covered canvas can retain last frame's rectangle while Options or a dialog is open.
+        let page = if self.word.ui.backstage || !self.word.dialog_host_mut().is_empty() {
+            None
+        } else {
+            ctx.data(|d| d.get_temp::<Option<(egui::Rect, bool)>>(egui::Id::unique("android.page_rect"))).flatten()
+        };""")
+
+# A toolbar click may precede the editor's focus registration by one frame.
+home = ui_src + "ribbon/home.rs"
+anchor = "/// The Home tab's Font box over " + chr(96) + "current" + chr(96) + ", the selection's font."
+edit_android(home, anchor, """fn protect_font_field(ui: &Ui, app: &mut WordApp, field: &egui::Response) {
+    if ui.is_sizing_pass() { return; }
+    let ctx = ui.ctx();
+    let hit = ctx.input(|i| {
+        (i.pointer.primary_pressed() || (i.pointer.any_click() && i.pointer.button_released(egui::PointerButton::Primary)))
+            && i.pointer.interact_pos().is_some_and(|pos| field.rect.contains(pos))
+    });
+    if hit && !app.ui.backstage && app.dialog_host.is_empty() {
+        app.canvas.cancel_focus_page();
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("android.font_field_press"), true));
+        ctx.request_repaint();
+    }
+}
+
+""" + anchor)
+for anchor in ["    if let Some(f) = &picked {", "    if let Some(v) = edit.events.committed()\n        && let Ok(x) = v.trim().parse::<f64>()"]:
+    edit_android(home, anchor, "    protect_font_field(ui, app, &edit.response);\n" + anchor)
+anchor = "        if self.ui.backstage || !self.dialog_host.is_empty() {"
+edit_android(ui_src + "app/input.rs", anchor, """        if ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::unique("android.font_field_press"))).unwrap_or(false) {
+            return;
+        }
+""" + anchor)

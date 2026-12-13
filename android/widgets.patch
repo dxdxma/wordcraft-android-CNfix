@@ -85,3 +85,22 @@
 +            };
              if closed_face {
                  let name: Arc<str> = Arc::from(label.as_str());
+--- a/crates/ui-widgets/src/list/row/paint.rs
++++ b/crates/ui-widgets/src/list/row/paint.rs
+@@ -41,5 +41,15 @@
+             match &mut trailing.item {
+                 TrailingItem::Text { text, strong, .. } => {
+-                    ui.draw().text(*slot, &trailing_run(text, *strong));
++                    if self.command {
++                        // Paths and shortcuts stay muted at rest, but use the command's
++                        // foreground on the highlighted row, including keyboard navigation.
++                        let span = Span::new(text.as_str());
++                        let run = TextRun::spans(vec![if *strong { span.strong() } else { span }])
++                            .role(crate::style::TypeRole::Caption)
++                            .color(cx.resolve(&cx.style.cell_muted.color));
++                        ui.draw().text(*slot, &run);
++                    } else {
++                        ui.draw().text(*slot, &trailing_run(text, *strong));
++                    }
+                 }
+                 TrailingItem::Icon { icon, .. } => {
