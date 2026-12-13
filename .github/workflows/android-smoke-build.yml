@@ -104,6 +104,31 @@ jobs:
           echo "CRAFT_I18N_DIR=$GITHUB_WORKSPACE/translations" >> "$GITHUB_ENV"
           echo "CRAFT_I18N_REQUIRED=1" >> "$GITHUB_ENV"
 
+      - name: Check out WordCraft's pinned font collection
+        uses: actions/checkout@v4
+        with:
+          repository: storytold/craft-fonts
+          ref: b076417b5880bd4154bd22f00695b1d28c6bea83
+          path: craft-fonts
+          persist-credentials: false
+      - name: Include Chinese glyphs in the UI and document font stacks
+        run: |
+          # The native document database embeds the full face. The UI builder
+          # subsets CJK faces marked ui to the embedded catalogs.
+          python3 - <<'PY'
+          from pathlib import Path
+          manifest = Path("craft-fonts/fonts/manifest.txt")
+          rows = manifest.read_text().splitlines()
+          index, = [i for i, row in enumerate(rows) if row.startswith("Noto Sans CJK SC | Regular | ")]
+          if len(rows[index].split(" | ")) != 8:
+              raise SystemExit("Review the Chinese font role in the updated manifest")
+          rows[index] += " | ui"
+          manifest.write_text("\n".join(rows) + "\n")
+          PY
+          echo "CRAFT_FONTS_DIR=$GITHUB_WORKSPACE/craft-fonts" >> "$GITHUB_ENV"
+          echo "CRAFT_FONTS_REQUIRED=1" >> "$GITHUB_ENV"
+          python3 -m pip install --quiet fonttools==4.59.2
+
       - name: Install Android SDK parts
         run: |
           SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
@@ -171,6 +196,8 @@ jobs:
           with zipfile.ZipFile(b / "unsigned.apk", "a", compression=zipfile.ZIP_DEFLATED) as z:
               z.write(b / "dex/classes.dex", "classes.dex")
               z.write(os.environ["LIB"], "lib/arm64-v8a/libwordcraft_android.so")
+              for license_file in Path(os.environ["CRAFT_FONTS_DIR"]).glob("fonts/*/OFL.txt"):
+                  z.write(license_file, f"assets/licenses/OFL-{license_file.parent.name}.txt")
               for p in ["LICENSE-MIT", "LICENSE-APACHE", "ATTRIBUTION.md",
                         "assets/app-icon/LICENSE.txt", "vendor/winit/LICENSE", "vendor/winit-android/LICENSE",
                         *map(str, sorted(Path("assets/fonts").glob("*.txt")))]:
@@ -188,6 +215,20 @@ jobs:
           from pathlib import Path
           with zipfile.ZipFile(sys.argv[1]) as apk:
               library = apk.read("lib/arm64-v8a/libwordcraft_android.so")
+          from fontTools.ttLib import TTFont
+          fonts = Path(os.environ["CRAFT_FONTS_DIR"]) / "fonts"
+          document_font = fonts / "noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf"
+          ui_fonts = Path("target").glob("*/release/build/wordcraft-ui-egui-*/out/craft-fonts-ui/Noto-Sans-CJK-SC-Regular.otf")
+          ui_font = next((path for path in ui_fonts if path.read_bytes() in library), None)
+          if not ui_font or document_font.read_bytes() not in library:
+              raise SystemExit("Missing Chinese UI or document face in signed APK")
+          for face in (ui_font, document_font):
+              with TTFont(face) as font:
+                  cmap = font.getBestCmap()
+                  missing = [c for c in "文件保存字体中文開啟" if cmap.get(ord(c), ".notdef") == ".notdef"]
+                  if missing:
+                      raise SystemExit(f"{face.name} missing glyphs: {missing}")
+                  print(f"Verified {face} in APK: {len(cmap)} mapped characters")
           for locale in ("zh-hans", "zh-hant"):
               for catalog in ("common.tsv", "wordcraft.tsv"):
                   path = Path(os.environ["CRAFT_I18N_DIR"]) / "locales" / locale / catalog
