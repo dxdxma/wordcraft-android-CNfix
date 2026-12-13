@@ -44,14 +44,33 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Install the Rust version upstream asks for
+      - name: Resolve Android build tools
+        id: tools
         run: |
           # egui 0.36 needs Rust 1.95 even where the workspace still says 1.90: never go below it.
           RUSTV=$(grep -m1 '^rust-version' src/Cargo.toml | cut -d'"' -f2)
           RUSTV=$(printf '%s\n%s\n' "${RUSTV:-1.95}" "1.95" | sort -V | tail -n1)
-          rustup toolchain install "$RUSTV" --profile minimal --target "$TARGET"
+          echo "rust=$RUSTV" >> "$GITHUB_OUTPUT"
+          echo "ndk=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_OUTPUT"
+          echo "rustdir=$(rustup show home)/toolchains/$RUSTV-x86_64-unknown-linux-gnu" >> "$GITHUB_OUTPUT"
+      - name: Restore Android NDK and Rust toolchain
+        id: toolcache
+        uses: actions/cache/restore@v4
+        with:
+          key: android-tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.NDK_VERSION }}-${{ steps.tools.outputs.rust }}-${{ env.TARGET }}
+          path: |
+            ${{ steps.tools.outputs.ndk }}
+            ${{ steps.tools.outputs.rustdir }}
+      - name: Select Rust for Android
+        env:
+          RUSTV: ${{ steps.tools.outputs.rust }}
+        run: |
+          if [[ ! -x "${{ steps.tools.outputs.rustdir }}/bin/rustc" || ! -d "${{ steps.tools.outputs.rustdir }}/lib/rustlib/$TARGET/lib" ]]; then
+            rustup toolchain install "$RUSTV" --profile minimal --target "$TARGET"
+          fi
           rustup default "$RUSTV"
           rustc --version
+          echo "NDK and Rust toolchain cache hit: ${{ steps.toolcache.outputs.cache-hit == 'true' }}" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -88,8 +107,22 @@ jobs:
       - name: Install Android SDK parts
         run: |
           SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          yes | "$SDKM" --licenses > /dev/null || true
-          "$SDKM" "platforms;android-35" "build-tools;${BT_VERSION}" "ndk;${NDK_VERSION}"
+          packages=()
+          [[ -f "$ANDROID_HOME/platforms/android-35/android.jar" ]] || packages+=("platforms;android-35")
+          [[ -x "$ANDROID_HOME/build-tools/$BT_VERSION/apksigner" ]] || packages+=("build-tools;$BT_VERSION")
+          [[ -x "$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" ]] || packages+=("ndk;$NDK_VERSION")
+          if (( ${#packages[@]} )); then
+            yes | "$SDKM" --licenses > /dev/null || true
+            "$SDKM" "${packages[@]}"
+          fi
+      - name: Save toolchain before compiling
+        if: steps.toolcache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          key: ${{ steps.toolcache.outputs.cache-primary-key }}
+          path: |
+            ${{ steps.tools.outputs.ndk }}
+            ${{ steps.tools.outputs.rustdir }}
 
       - name: Build native library (Rust)
         working-directory: src
