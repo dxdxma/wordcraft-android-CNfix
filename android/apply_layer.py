@@ -365,3 +365,94 @@ edit_android(java, "                wantKeyboard = show;", """                fi
                 wantKeyboard = show;""")
 edit_android(java, """                    ime.post(new Runnable() { @Override public void run() { tryShowKeyboard(8); } });
                     keepKeyboardUp();""", """                    ime.post(new Runnable() { @Override public void run() { tryShowKeyboard(request, 2); } });""")
+
+# A stationary long press requests the context menu. A selection drag only releases Primary.
+edit_android(host, "    mode: Mode,", """    mode: Mode,
+    dragged_selection: bool,""")
+edit_android(host, "mode: Mode::Pending, hold_selects", "mode: Mode::Pending, dragged_selection: false, hold_selects")
+edit_android(host, "const SLOP: f32 = 10.0;", """const SLOP: f32 = 10.0;
+const SELECTION_SLOP: f32 = 4.0;""")
+anchor = "                                Mode::Pending if pos.distance(g.start) > SLOP => {"
+edit_android(host, anchor, """                                Mode::Select => {
+                                    // Remember the entire path, including drags that return to their origin.
+                                    g.dragged_selection |= pos.distance(g.start) > SELECTION_SLOP;
+                                }
+""" + anchor)
+edit_android(host, "Mode::Select if ended => t.menu_at = Some(*pos),",
+             """Mode::Select => {
+                                    let held = ended && !g.dragged_selection && pos.distance(g.start) <= SELECTION_SLOP;
+                                    t.menu_at = held.then_some(*pos);
+                                },""")
+edit_android(host, "                        t.fingers += 1;", """                        t.menu_at = None;
+                        t.fingers += 1;""")
+edit_android(host, "A held-then-selected text opens its menu (Copy, Highlight…) where it lifted.",
+             "Only a stationary hold opens its menu where the finger lifted.")
+
+# Keep the title slot live while the pointer waits for a history repeat.
+edit_android(ui_src + "app/frame.rs", "        if chrome_focus_live {", """        let history_key = egui::Id::new("android.history_hold");
+        let history_live = ui.ctx().data(|d| d.get_temp::<crate::chrome::title_bar::HistoryHold>(history_key)).is_some();
+        if history_live && (self.ui.backstage || !self.ui.quick_access_toolbar ||
+            ui.input(|i| !i.focused || (!i.pointer.button_down(egui::PointerButton::Primary)
+                && !i.pointer.button_released(egui::PointerButton::Primary)))) {
+            ui.ctx().data_mut(|d| d.remove::<crate::chrome::title_bar::HistoryHold>(history_key));
+        }
+        if chrome_focus_live || history_live || ui.input(|i| i.pointer.primary_pressed()) {""")
+anchor = "/// The user's Quick Access Toolbar commands, then the menu button that customizes it (#376); returns the rect they"
+edit_android(title, anchor, """#[derive(Clone)]
+pub(crate) struct HistoryHold {
+    command: String,
+    document: u64,
+    next: f64,
+    repeated: bool,
+    stopped: bool,
+}
+
+fn history_hold(app: &mut WordApp, ui: &Ui, id: &str, response: &egui::Response, enabled: bool) {
+    use craft::ui::runtime::commands::{fire, FireSource};
+    if ui.is_sizing_pass() || !matches!(id, "edit.undo" | "edit.redo") { return; }
+    let ctx = ui.ctx();
+    let key = egui::Id::new("android.history_hold");
+    let (now, down, start, pos, focused) = ctx.input(|i| (
+        i.time, i.pointer.button_down(egui::PointerButton::Primary), i.pointer.primary_pressed(),
+        i.pointer.interact_pos(), i.focused && i.multi_touch().is_none(),
+    ));
+    let inside = pos.is_some_and(|p| response.rect.contains(p) && ctx.layer_id_at(p) == Some(ui.layer_id()));
+    let mut hold = ctx.data(|d| d.get_temp::<HistoryHold>(key));
+    if start && down && inside && enabled && focused && response.is_pointer_button_down_on() {
+        hold = Some(HistoryHold {
+            command: id.to_owned(), document: app.session.document_id(), next: now + 0.45,
+            repeated: false, stopped: false,
+        });
+    }
+    let Some(mut h) = hold.filter(|h| h.command == id) else { return };
+    if !down || !focused || h.document != app.session.document_id() {
+        ctx.data_mut(|d| d.remove::<HistoryHold>(key));
+        app.chrome.focus_tick = app.chrome.focus_tick.wrapping_add(1);
+        ctx.request_repaint();
+        return;
+    }
+    h.stopped |= !inside || !enabled || !response.is_pointer_button_down_on();
+    if !h.stopped && now >= h.next {
+        if fire(ctx, CommandRef::new(id), FireSource::Pointer) {
+            h.repeated = true;
+            h.next = now + 0.12;
+        } else {
+            h.stopped = true;
+        }
+    }
+    if !h.stopped {
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64((h.next - now).max(0.001)));
+    }
+    ctx.data_mut(|d| d.insert_temp(key, h));
+}
+
+""" + anchor)
+anchor = "            let enabled = qat_enabled(&ctx, app, id);"
+edit_android(title, anchor, anchor + """
+            // A hold already fired the requested steps. Suppress the ordinary release click.
+            let released = ctx.input(|i| i.pointer.button_released(egui::PointerButton::Primary));
+            let consumed = released && ctx.data(|d| d.get_temp::<HistoryHold>(egui::Id::new("android.history_hold")))
+                .is_some_and(|h| h.command == *id && (h.repeated || h.stopped));""")
+edit_android(title, ".glyphs(GlyphRole::Tool).enabled(enabled);", ".glyphs(GlyphRole::Tool).enabled(enabled && !consumed);")
+anchor = "            let out = button.show(ui);\n            rects.push(out.response.rect);"
+edit_android(title, anchor, anchor + "\n            history_hold(app, ui, id, &out.response, enabled);")

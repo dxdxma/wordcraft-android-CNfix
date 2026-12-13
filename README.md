@@ -1,499 +1,108 @@
 <p align="center">
-  <a href="https://getartcraft.com/">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/brand/artcraft-logo-white.svg">
-      <img alt="ArtCraft" src="docs/brand/artcraft-logo.svg" width="200">
-    </picture>
-  </a>
+  <img src="assets/app-icon/hicolor/256x256/apps/ai.storyteller.wordcraft.png" width="100" height="100" alt="WordCraft 应用图标">
+</p>
+
+<h1 align="center">WordCraft Android 中文优化版</h1>
+
+<p align="center">
+  <b>本项目的 Android 移植与中文优化采用 Vibe Coding（AI 辅助编程）实现。</b><br>
+  面向 Android 平板的 WordCraft 社区移植，重点改善中文排版、字体管理、触摸与鼠标编辑体验。
 </p>
 
 <p align="center">
-  <img src="assets/app-icon/hicolor/256x256/apps/ai.storyteller.wordcraft.png" width="128" height="128" alt="WordCraft icon: a document page and pen on a blue tile">
+  <a href="https://github.com/dxdxma/wordcraft-android-CNfix/actions/workflows/android-smoke-build.yml?query=branch%3Aandroid-smoke-build">下载 APK</a> ·
+  <a href="#字体管理">字体管理</a> ·
+  <a href="https://github.com/dxdxma/wordcraft-android-CNfix/tree/android-smoke-build/android">Android 补丁</a> ·
+  <a href="https://github.com/storytold/wordcraft">上游 WordCraft</a>
 </p>
 
-<h1 align="center">WordCraft</h1>
-
-<p align="center">
-  <b>Writing and document design; an open-source, modern word processor, built in pure Rust.</b>
-</p>
-
-<p align="center">
-  A fast, open-source word processor with a familiar workflow: the ribbon, styles,
-  tables, track changes, references and mail merge. It reads and writes .docx, runs natively on
-  macOS, Windows, Linux and BSD, and in the browser via WebAssembly.<br>
-  <i>By the ArtCraft team.</i>
-</p>
-
-<p align="center">
-  <img alt="Written in Rust" src="https://img.shields.io/badge/written%20in-Rust-2b47b5?style=flat-square&logo=rust&logoColor=white">
-  <img alt="Runs on macOS, Windows, Linux, BSD and the web" src="https://img.shields.io/badge/runs%20on-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux%20%C2%B7%20BSD%20%C2%B7%20Web-3b5bdb?style=flat-square">
-  <img alt="License: MIT OR Apache-2.0" src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-2b47b5?style=flat-square">
-  <img alt="Agent-drivable over MCP" src="https://img.shields.io/badge/agents-MCP%20%C2%B7%20CLI-3b5bdb?style=flat-square">
-  <br>
-  <a href="https://sonarcloud.io/project/overview?id=storytold_wordcraft"><img alt="Scanned by SonarCloud" src="https://img.shields.io/badge/Scanned_by-SonarCloud-4b9fd5?style=flat-square&logo=sonarqubecloud&logoColor=white"></a>
-  <a href="https://coderabbit.ai"><img alt="Reviewed by CodeRabbit" src="https://img.shields.io/coderabbit/prs/github/storytold/wordcraft?style=flat-square&label=Reviewed%20by%20CodeRabbit&logo=coderabbit"></a>
-</p>
-
-<p align="center">
-  <a href="https://discord.gg/artcraft"><img alt="Join the ArtCraft community on Discord" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a>
-</p>
-
-<p align="center">
-  <a href="https://getartcraft.com/apps/wordcraft"><b>WordCraft on getartcraft.com</b></a> ·
-  <a href="https://getartcraft.com/">ArtCraft</a> ·
-  <a href="https://getartcraft.com/apps">All Crafting Apps</a>
-</p>
-
-<br>
-
-<p align="center">
-  <img src="docs/images/hero.png" alt="WordCraft with the Home tab of the ribbon open over a two-page document titled The Open Studio Handbook. The Navigation pane on the left lists the document's headings, the Styles gallery shows live previews of Normal, Heading 1, Title and Subtitle, and a word in the first paragraph is selected." width="100%">
-  <br><sub><b>The Open Studio Handbook</b>, WordCraft's built-in sample: the ribbon, live Styles gallery, rulers and the Navigation pane.</sub>
-</p>
-
-> [!NOTE]
-> **ArtCraft is a community of artists from all walks of life.** Painters, photographers,
-> filmmakers, illustrators, designers, animators, hobbyists, and people who picked up a pencil
-> last week. If you make things, you're one of us. **[Come say hi on Discord](https://discord.gg/artcraft).**
-
-<p align="center">
-  <a href="#a-tour">A tour</a> ·
-  <a href="#why-wordcraft">Why WordCraft</a> ·
-  <a href="#what-works-today">What works today</a> ·
-  <a href="#quick-start">Quick start</a> ·
-  <a href="#for-agents-cli-and-mcp">For agents</a> ·
-  <a href="#architecture">Architecture</a> ·
-  <a href="#roadmap">Roadmap</a> ·
-  <a href="#downloads">Downloads</a> ·
-  <a href="#the-crafting-apps">The Crafting Apps</a> ·
-  <a href="#license-and-credits">License and credits</a>
-</p>
-
-## A tour
-
-Every screenshot below is WordCraft itself, rendered offscreen by its own UI test harness
-(`cargo run -p wordcraft-ui-egui --example ui_shot`).
-
-<table>
-<tr>
-<td width="50%" valign="top"><img src="docs/images/review.png" alt="The Review tab with Track Changes on: the word forty is inserted in magenta and thirty struck through; three commented phrases are shaded and joined by dashed leader lines to comment balloons in a grey markup area to the right of the page" width="100%"><p align="center"><sub><b>Review.</b> Track changes, comment balloons in the margin, accept and reject, spelling and grammar as you type.</sub></p></td>
-<td width="50%" valign="top"><img src="docs/images/references.png" alt="The References tab with two pages side by side: a table of contents with dotted leaders and page numbers on page one, and a styled table, numbered list and hyperlink on page two" width="100%"><p align="center"><sub><b>References.</b> Tables of contents, footnotes, citations in APA, MLA, Chicago or IEEE, index and captions.</sub></p></td>
-</tr>
-<tr>
-<td width="50%" valign="top"><img src="docs/images/design.png" alt="The Design tab showing style-set previews; the document is set in a serif theme with plum headings underlined by thin rules and a pale diagonal DRAFT watermark behind the text" width="100%"><p align="center"><sub><b>Design.</b> Themes, style sets, paragraph spacing, watermarks, page colour and borders.</sub></p></td>
-<td width="50%" valign="top"><img src="docs/images/dark.png" alt="WordCraft in dark mode with the Insert tab open and formatting marks shown: pilcrows at paragraph ends and dots for spaces" width="100%"><p align="center"><sub><b>Dark mode</b> with formatting marks, and the Insert tab: tables, pictures, shapes, links, headers, footers, fields and symbols.</sub></p></td>
-</tr>
-<tr>
-<td colspan="2"><img src="docs/images/layout.png" alt="The Layout tab at 80% zoom: the first paragraph opens with a three-line drop cap E, a dark blue circle sits beside the second section with its paragraph wrapping around it and hyphenating art-ist at the line end, every line is numbered in the left margin and a thin blue border surrounds the page" width="100%"><p align="center"><sub><b>Layout.</b> Drop caps, text wrapping around pictures and shapes, automatic hyphenation, line numbers and page borders.</sub></p></td>
-</tr>
-<tr>
-<td colspan="2"><img src="docs/images/backstage.png" alt="The File tab start page with a Good morning greeting, thumbnails of the Blank document, Studio handbook, Letter, Résumé and Report templates, and a list of recent documents" width="100%"><p align="center"><sub><b>File.</b> Start from a template, open recent documents, edit properties, export to PDF and other formats.</sub></p></td>
-</tr>
-</table>
-
-## Why WordCraft
-
-- **Familiar.** Ribbon tabs, groups, shortcuts and behaviour: Enter continues a list,
-  Tab demotes it, Ctrl/⌘+B bolds the word under the caret, the Styles gallery previews styles live,
-  F4 repeats, F7 checks spelling, F8 extends the selection.
-- **Your files.** Opens and saves .docx (OOXML), and also .odt, .rtf, .html, .md, .tex (LaTeX), .txt; opens legacy 97-2003 .doc; exports PDF
-  with real, selectable text, links and bookmarks.
-- **Fast.** Paragraph layout is cached, so typing in a 188-page document re-lays it out in about
-  1.4 ms; pages render on demand.
-- **Everywhere.** One Rust codebase for macOS, Windows, Linux, BSD and the web. No Electron, no
-  Tauri: native [egui](https://github.com/emilk/egui) on the GPU.
-- **Built for agents.** Every action is a command with an id. The same 422 commands drive the
-  ribbon, keyboard shortcuts, the command search, a command-line tool, a JSON control channel and
-  an MCP server.
-- **Private.** Spelling, grammar and everything else work offline.
-- **Open.** MIT OR Apache-2.0. Clean-room: built from public specifications and observation, with
-  every asset original or openly licensed.
-
-## What works today
-
-| Area | Highlights |
-|---|---|
-| **Writing** | Fast typing with IME, smart quotes, AutoCorrect, list autoformat (`* `, `1. `), dashes; word, sentence, paragraph selection; drag-select; clipboard with formatting; undo/redo; find and replace with regex |
-| **Formatting** | Fonts, sizes, bold/italic/underline styles, strike, sub/superscript, caps, highlight, colours, character spacing, Format Painter, Change Case, Clear Formatting |
-| **Paragraphs** | Alignment, indents (draggable on the ruler), spacing, line spacing, tabs with leaders, borders, shading, keep with next, widow/orphan control |
-| **Styles** | Built-in style set, live gallery, Styles pane, create/modify/update styles, style sets, themes |
-| **Lists** | Bullets, numbering, multilevel, restart, set value, custom formats |
-| **Tables** | Insert by grid, merge/split, styles with banded rows, borders, shading, header rows repeated across pages, rows that split across pages, sort, formulas, text ↔ table |
-| **Pages** | Margins, orientation, size, columns, page/column/section breaks, headers and footers (first page, odd/even), page numbers, watermark, page borders, line numbers, vertical alignment, drop caps, automatic hyphenation |
-| **Objects** | Pictures (resize, crop, recolour, brightness/contrast, transparency, background removal, picture styles, rotate), shapes, text boxes, floating position with text wrapping (square, top and bottom, behind or in front of text) |
-| **References** | Table of contents, footnotes and endnotes, citations and bibliography (APA, MLA, Chicago, IEEE), captions, table of figures, cross-references, index, table of authorities |
-| **Review** | Spelling and grammar with suggestions (English and Polish, by each run's language), thesaurus, word count, comments in margin balloons or a pane, track changes, accept/reject, compare documents, restrict editing, accessibility checker, document inspector |
-| **Mailings** | Mail merge from CSV, merge fields, address block, greeting line, rules, preview, finish to a document; envelopes and labels |
-| **View** | Print layout, web layout, draft, read mode, focus, zoom, one/multiple pages, page width, Navigation pane, rulers, gridlines, dark mode; interface in English, 简体中文, 繁體中文, 日本語, Português (Brasil), Español, Українська, Српски / Srpski, Eesti, Türkçe, Русский, Italiano, Deutsch, Polski, Čeština, Magyar, Français, Български, Tiếng Việt, 한국어, Svenska, Hrvatski, Nederlands, Dansk, Română, العربية (mirrored) Slovenščina or Bosanski (follows the system language by default) |
-| **Files** | .docx read/write, legacy 97-2003 .doc import, PDF export, .odt, .rtf, .html, .md, .tex, .txt import/export, page images |
-
-The honest picture, area by area, is in [ROADMAP.md](ROADMAP.md), the
-[parity assessment](docs/target-app-parity.md) and the generated
-[feature checklist](docs/parity-checklist.md).
-
-## Quick start
-
-```sh
-git clone https://github.com/storytold/wordcraft
-cd wordcraft
-cargo run --release -p wordcraft -- --sample        # the desktop app with the sample document
-cargo run --release -p wordcraft -- report.docx     # open a document
-```
-
-The interface translations and the spelling and hyphenation data come from
-[craft-i18n](https://github.com/storytold/craft-i18n), an optional build input. To build with them,
-check it out at the commit in `craft-i18n.rev` and point `CRAFT_I18N_DIR` at it (an absolute
-path); without it WordCraft builds with an English interface, English spelling falls back to an
-installed Hunspell English or craft-proof's built-in word list, and only Bulgarian, Turkish and
-Russian hyphenate (by rule):
-
-```sh
-git clone https://github.com/storytold/craft-i18n ../craft-i18n
-git -C ../craft-i18n checkout "$(cat craft-i18n.rev)"
-CRAFT_I18N_DIR="$PWD/../craft-i18n" cargo run --release -p wordcraft -- --sample
-```
-
-Command line:
-
-```sh
-wordcraft-cli convert report.docx report.pdf        # docx, pdf, odt, rtf, html, md, tex, txt, png
-wordcraft-cli convert report.docx report.pdf --strict   # exit 3, no file, if a character or picture would be left out
-wordcraft-cli text report.docx                      # plain text
-wordcraft-cli inspect report.docx                   # structure as JSON
-wordcraft-cli run --template sample \
-  --cmd 'select.text={"text":"Membership"}' --cmd format.bold --save out.docx
-wordcraft-cli run --script job.json                 # the same from a file: commands, then save to docx and pdf
-```
-
-To start every Heading 1 on a new page, pass camelCase paragraph properties to `styles.modify`.
-Spacing is in points, and omitted properties keep their existing values.
-
-```sh
-wordcraft-cli run --file book.docx \
-  --cmd 'styles.modify={"style":"Heading1","para":{"spaceBefore":12,"pageBreakBefore":true}}' \
-  --save out.docx
-```
-
-See [character and paragraph properties](docs/mcp.md#character-and-paragraph-properties) for the supported field names.
-
-`convert --strict` (a `.pdf` or `.png` output only) and `render --strict` (a PNG of one page) refuse a silently incomplete render: they exit 3
-and write nothing if the output would draw a character no font has (an empty box) or leave out a
-picture. Exit codes are 0 (written), 1 (unreadable input, usage error, or `--strict` with another
-output type, checked before the input is read) and 3 (strict refusal). On exit 3, stderr has one
-`wordcraft-cli: strict: …` line per kind, then one JSON line:
-
-```sh
-wordcraft-cli convert in.docx out.pdf --strict
-# wordcraft-cli: strict: 1 character cannot be drawn: U+2D30 (×3)
-# wordcraft-cli: strict: 1 picture(s) left out: word/media/image2.bin (header2.xml): unsupported format
-# {"schema":1,"strict":"failed","missing_glyphs":[{"cp":"U+2D30","count":3}],"missing_pictures":[{"part":"word/media/image2.bin","source_part":"word/header2.xml","reason":"unsupported_format"}],"truncated":false,"total_missing_glyphs":1,"total_missing_pictures":1,"glyphs_truncated":false,"pictures_truncated":false}
-```
-
-The JSON line (schema 1, also what `file.strictReport` returns) has `schema`, `strict`
-(`"passed"` or `"failed"`), `missing_glyphs` (entries `{"cp", "count"}`, sorted by code point),
-`missing_pictures` (entries `{"part", "source_part", "reason"}`: the picture's part or target, the
-story part it sits in such as `word/header2.xml`, and a reason code; `source_part` is also
-`background` (the page picture), `body`, `header`, `footer`, `footnote`, `endnote`, `comment` or
-`text box` where the part name is not known (a document not opened from a DOCX), or a chunk path such as
-`word/afchunk1.docx > word/header1.xml` for a picture inside an embedded DOCX chunk), `truncated`, the two totals
-`total_missing_glyphs` and `total_missing_pictures`, and `glyphs_truncated` and
-`pictures_truncated` for each list. The reason codes are `missing_part`, `external_target`,
-`link_only`, `undecodable` and `unsupported_format`; the stderr lines use plain words for them. When a list is cut, the stderr line gives the total
-(`300 characters cannot be drawn (first 256 listed)`).
-Each list stops at 256 entries separately; `truncated` is true when either was cut, and the totals
-count every distinct character and picture found, those past the cap included. Only characters the output draws count (not hidden text, or deleted text
-without `--markup`), and a character a fallback font draws is fine. Text inside a WMF or EMF picture counts too, shaped in the font the picture names with no fallback. A Private Use Area character
-fails only if no installed font maps it. The result depends on the fonts installed on the host
-(see #5624 for a fixed font set). An external picture target is never fetched: it is reported, not
-loaded. Pictures dropped when a DOCX is opened (a missing part, an external target, or a `link only` picture with no embedded copy) are reported for DOCX input only. They have no page, so a PNG of any page is also refused for a missing or external picture anywhere in the document, unused headers included. `render --strict` checks only the page it
-writes (`--page`; `--scale` doesn't matter), prints nothing on stdout when it refuses, and reports the
-same way. The engine takes `strict: true` on `file.save`, `file.saveAs`, `file.exportPdf` and
-`file.exportPng`, and `file.strictReport {markup?, page?}` returns the report without writing.
-
-Web: `cd apps/wordcraft-web && trunk serve`, then open <http://127.0.0.1:8771/?sample>.
-
-## For agents: CLI and MCP
-
-WordCraft was designed to be driven by people *and* by AI agents.
-
-Build the CLI (`cargo build --release -p wordcraft-cli`) and register it with your agent tool as a
-stdio MCP server, by the absolute path of the binary (the build doesn't put it on `PATH`):
-
-```sh
-# in the open window, after File › Options › Agents › Let AI agents use this window: its agent folder as both roots
-/abs/path/target/release/wordcraft-cli mcp --automation-read-root ~/Documents/ArtCraft/Agents/WordCraft --automation-write-root ~/Documents/ArtCraft/Agents/WordCraft
-# headless documents; the agent reads only inside the first folder and writes only inside the second
-/abs/path/target/release/wordcraft-cli mcp --headless --automation-read-root DIR --automation-write-root DIR
-```
-
-The server needs both roots and refuses to start without them. It sends calls to the open window
-only when the roots are WordCraft's agent folders, where the window lets agents read and write.
-
-Tools include `list_commands`, `execute`, `batch`, `type_text`, `select_text`, `inspect_document`,
-`render_page` and `save_document`. Agents
-can check their work through `inspect_document` without screenshots. See [docs/mcp.md](docs/mcp.md)
-and the [control protocol](docs/control-protocol.md). Macros record any sequence of commands and
-play it back (`tools.recordMacro`, `tools.macros`).
-
-## Logs
-
-The desktop app writes its log records to standard error and to `logs/wordcraft.log` next to its
-preferences: on Linux `$XDG_CONFIG_HOME/wordcraft/logs/` (by default `~/.config/wordcraft/logs/`),
-on macOS `~/Library/Application Support/WordCraft/logs/`, on Windows `%APPDATA%\WordCraft\logs\`.
-A start from a desktop menu or the Dock has no terminal, so this file is what to attach to a bug
-report: unreadable parts of a .docx, pictures or fonts a PDF export had to leave out and panics the
-command guard recovered from land there. Each launch moves the previous log to `wordcraft.1.log`
-(and that one to `wordcraft.2.log`), so the log of a run that crashed survives the next start; a
-log stops growing at 16 MiB. `--version` writes no file, and runs with `WORDCRAFT_NO_PREFS` (agents'
-test runs) log to standard error only. Document text is never logged; a panic message leaves out
-the text it quotes.
-
-By default WordCraft's own crates log at `info` and everything else at `warn`. `RUST_LOG` replaces
-that with env_logger-style directives, for example `RUST_LOG=debug`,
-`RUST_LOG=warn,wordcraft_docx=trace` or `RUST_LOG=info,wgpu_core=warn`; a directive ending in `*`
-covers every target starting with it (`wordcraft*=debug`). The logger is
-`apps/wordcraft/src/logging.rs`.
-
-## Architecture
-
-| Layer | Crate | Job |
-|---|---|---|
-| L0 | `wordcraft-geom` | units and measurements |
-| L1 | `wordcraft-doc`, `wordcraft-fonts`, `wordcraft-proof` ([`craft-proof`](https://github.com/storytold/craft-libs/tree/main/crates/proof) from craft-libs) | document model and editing; fonts and shaping; spelling, grammar, hyphenation (data: craft-i18n `language-data/`, `CRAFT_I18N_DIR`) |
-| L2 | `wordcraft-layout`, `wordcraft-docx`, `wordcraft-formats` | line breaking, pagination, tables, notes, hit testing; OOXML; ODT/RTF/HTML/Markdown/TXT |
-| L3 | `wordcraft-render`, `wordcraft-pdf` | rasteriser (vello_cpu); PDF ([craft-pdf](docs/shared-pdf.md), Krilla) |
-| L4 | `wordcraft-engine` | session, undo, 422 commands, document feature catalog |
-| L5 | `wordcraft-mcp` | MCP server |
-| L6 | `wordcraft-ui-egui` | the word processor front end (swappable) |
-| apps | `wordcraft`, `wordcraft-cli`, `wordcraft-web` | desktop, command line, browser |
-
-`cargo xtask ci` runs formatting, clippy, ~800 tests, the asset-attribution check, the layering
-check and the wasm build. Contributor and agent instructions: [AGENTS.md](AGENTS.md).
-
-## Roadmap
-
-WordCraft is in **alpha**. It has commands for 97% of the ribbon and menu features in its feature catalog
-([`docs/parity-checklist.md`](docs/parity-checklist.md)) today; counting
-depth, file fidelity, stability and the rest, we estimate it is about 60% ready for real work,
-about 55% for a typical professional's weekly work and about 63% for everyday essentials. Beta
-needs testing against real-world .docx files, keeping charts and SmartArt through a round trip,
-closer pagination fidelity, a stability sweep and native printing. Details and estimates:
-[ROADMAP.md](ROADMAP.md) and [where we fall short](docs/gaps.md).
-
-## Downloads
-
-**Download WordCraft** from GitHub: the [latest release](https://github.com/storytold/wordcraft/releases/latest) has every build listed below, and [all releases](https://github.com/storytold/wordcraft/releases) has earlier versions and their notes. `<ver>` in the file names is the version number, and `SHA256SUMS.txt` lists a checksum for every file.
-
-### Windows
-
-| Build | Installer | Portable |
-|---|---|---|
-| x64 (64-bit Intel/AMD) | `wordcraft-<ver>-windows-x64.msi` | `wordcraft-<ver>-windows-x64-portable.zip` |
-| arm64 (Snapdragon and other ARM PCs) | `wordcraft-<ver>-windows-arm64.msi` | `wordcraft-<ver>-windows-arm64-portable.zip` |
-| x86 (32-bit) | `wordcraft-<ver>-windows-x86.msi` | `wordcraft-<ver>-windows-x86-portable.zip` |
-
-The installer is one dual-scope package. By default it installs for your account only,
-into `%LOCALAPPDATA%\Programs\ArtCraft\WordCraft`, and needs no administrator rights; choosing
-"Everyone on this computer" on the first page installs into `C:\Program Files\ArtCraft\WordCraft` (`Program Files (x86)` for the 32-bit build)
-and asks for an administrator. Install only one copy: a copy for another scope is refused, so
-uninstall first to change who WordCraft is installed for. Installers and executables are code-signed.
-
-**If the app doesn't open on Windows:** on 64-bit builds with a usable DirectX 12 GPU, the
-desktop app initializes only DirectX 12 by default.
-Letting wgpu also create an OpenGL instance can crash some graphics drivers (AMD's
-`atio6axx.dll`) before the window appears, so the app would flash in Task Manager and quit.
-`WGPU_BACKEND` overrides the default for troubleshooting (for example `dx12` or `vulkan`). In
-PowerShell, from the folder containing the executable:
-
-```powershell
-$env:WGPU_BACKEND = "vulkan"
-& .\wordcraft.exe
-Remove-Item Env:WGPU_BACKEND                     # restore the default for later launches
-```
-
-An explicit `gl` override can bring the driver crash back on affected systems. The macOS, Linux
-and web backend defaults are unchanged.
-
-The **32-bit** build uses OpenGL even when a DirectX 12 graphics card is present. On 32-bit
-Windows, creating a DirectX 12 graphics pipeline fails immediately and the app exits before the
-window appears. `WGPU_BACKEND=vulkan` (or `dx12`) still overrides that.
-
-**If the app quits right after its window appears with "Parent device is lost" in the log:**
-WordCraft compiles DirectX 12 shaders with FXC, the compiler built into Windows, so it needs no
-`dxcompiler.dll`/`dxil.dll` and ignores any copy another program put on `PATH` (#603).
-`WGPU_DX12_COMPILER` (`fxc`, `dxc`, `auto`) overrides this; with `dxc`, a matching
-`dxcompiler.dll` *and* `dxil.dll` must sit next to `wordcraft.exe`. `WGPU_BACKEND = "vulkan"`
-also avoids DirectX 12 altogether.
-
-**If the app is slow on an older Windows PC:** when DirectX 12 finds no graphics card with a
-driver for it (for example Intel 4th-generation graphics on Windows 11), it only offers the built-in
-software renderer, which draws every frame on the processor. WordCraft normally uses OpenGL instead,
-without setting anything. If OpenGL has no usable adapter, it can use DirectX 12's WARP software
-adapter. The log file records the choice (lines starting with
-`graphics:`). `WGPU_BACKEND` still overrides it, e.g. `$env:WGPU_BACKEND = "gl"` or `"dx12"`.
-
-### macOS
-
-| Build | File | Notes |
-|---|---|---|
-| App, universal (Apple silicon + Intel) | `wordcraft-<ver>-macos-universal.dmg` | Signed and notarized |
-| Command-line tool, universal | `wordcraft-cli-<ver>-macos-universal.zip` | Signed and notarized |
-
-### Linux
-
-| Format | x86_64 | aarch64 (ARM64) | Notes |
-|---|---|---|---|
-| AppImage | `wordcraft-<ver>-linux-x86_64.AppImage` | `wordcraft-<ver>-linux-aarch64.AppImage` | Runs anywhere; updates itself with [AppImageUpdate](https://github.com/AppImageCommunity/AppImageUpdate) (`.zsync` files) |
-| Flatpak | `wordcraft-<ver>-linux-x86_64.flatpak` | `wordcraft-<ver>-linux-aarch64.flatpak` | Sandboxed; `flatpak install --user <file>` |
-| Debian/Ubuntu | `wordcraft-<ver>-linux-x86_64.deb` | `wordcraft-<ver>-linux-aarch64.deb` | |
-| Fedora/RHEL/openSUSE | `wordcraft-<ver>-linux-x86_64.rpm` | `wordcraft-<ver>-linux-aarch64.rpm` | |
-| Tarball | `wordcraft-<ver>-linux-x86_64.tar.gz` | `wordcraft-<ver>-linux-aarch64.tar.gz` | Unpack anywhere |
-
-RISC-V (riscv64): `wordcraft-<ver>-linux-riscv64.tar.gz`, a tarball cross-compiled for glibc 2.39+
-(Ubuntu 24.04, Debian 13 and newer).
-
-**Read Aloud** (Review › Read Aloud) speaks through a speech program installed on the system: it
-tries `espeak-ng`, then `espeak`, and when neither is installed it talks to Speech Dispatcher.
-The `.rpm` package recommends `espeak-ng`; the `.deb` recommends `espeak-ng` or
-`speech-dispatcher`, so the package manager installs one of the two by default. With the
-AppImage or the tarball, install one yourself if neither is there (`sudo apt install espeak-ng`,
-`sudo dnf install espeak-ng`, `sudo pacman -S espeak-ng`). The Flatpak doesn't speak yet: it has
-no audio access and doesn't include `espeak-ng`, `espeak` or Speech Dispatcher.
-
-**Wayland:** on a Wayland desktop the app runs through XWayland when it is available, because
-winit (the windowing library) supports dragging files into the window only on X11. To use the
-native Wayland backend instead (for example for sharper text with fractional scaling, at the cost
-of file drag-and-drop), choose **File › Options › Advanced › Linux display server › Wayland**; it
-applies the next time WordCraft starts, and **X11 (XWayland)** or **Automatic** switches back. The
-`WORDCRAFT_WAYLAND` environment variable overrides the setting: `1` for native Wayland, `0` for
-XWayland:
-
-```sh
-WORDCRAFT_WAYLAND=1 wordcraft
-```
-
-XWayland needs the X11 libraries, which the packages only recommend and the tarball doesn't
-install: libX11, libX11-xcb, libXcursor, libXi and libxkbcommon-x11 (on Debian and Ubuntu,
-`libx11-6`, `libx11-xcb1`, `libxcursor1`, `libxi6` and `libxkbcommon-x11-0`). Without them the app
-opens on native Wayland, whatever the setting says, and logs which ones are missing.
-
-**Arch Linux (AUR).** Community members maintain three AUR packages; the project doesn't publish
-to the AUR itself. Install one of them:
-| Package | What it installs | Choose it when |
-|---|---|---|
-| [`wordcraft-bin`](https://aur.archlinux.org/packages/wordcraft-bin) | The release tarball above, prebuilt (x86_64, aarch64) | You want the latest release without compiling (quickest) |
-| [`wordcraft`](https://aur.archlinux.org/packages/wordcraft) | The latest release, built from source with `cargo` | You prefer to build releases yourself |
-| [`wordcraft-git`](https://aur.archlinux.org/packages/wordcraft-git) | The current `main` branch, built from source | You want unreleased changes and accept an occasional broken build |
-For example `yay -S wordcraft-bin` or `paru -S wordcraft-bin`.
-
-#### Community packages
-
-These packages are maintained by community members, not by the WordCraft team.
-
-On Gentoo, the [::snakebyte overlay](https://github.com/switch87/snakebyte-overlay) packages the
-Linux release as `app-office/wordcraft-bin` (prebuilt) and `app-office/wordcraft` (built from source):
-
-```sh
-eselect repository add snakebyte git https://github.com/switch87/snakebyte-overlay.git
-emaint sync -r snakebyte
-echo 'app-office/wordcraft-bin ~amd64' >> /etc/portage/package.accept_keywords/wordcraft
-emerge --ask app-office/wordcraft-bin
-```
-
-### FreeBSD
-
-Prebuilt FreeBSD release archives target FreeBSD 15.1 or newer; FreeBSD 14.x is not supported by these builds.
-
-| Build | File |
-|---|---|
-| x86_64 | `wordcraft-<ver>-freebsd-x86_64.tar.gz` |
-| aarch64 | `wordcraft-<ver>-freebsd-aarch64.tar.gz` |
-
-### Web (WebAssembly)
-
-| Build | File | Notes |
-|---|---|---|
-| Static site | `wordcraft-web-<ver>.zip` | Runs in a modern browser; host it on any static server |
-
-## The Crafting Apps
-
-WordCraft is one of the **Crafting Apps**: free, open-source creative tools from the
-[ArtCraft](https://getartcraft.com/) team, each written from scratch in Rust and each able to
-stand on its own.
-
-| | App | What it's for | Code | Learn more |
-|:-:|---|---|---|---|
-| <img src="https://raw.githubusercontent.com/storytold/photocraft/main/assets/app-icon/hicolor/64x64/apps/ai.storyteller.photocraft.png" alt="" width="32" height="32"> | **PhotoCraft** | Image editing: layers, masks, type and real PSD files | [GitHub](https://github.com/storytold/photocraft) | [Website](https://getartcraft.com/apps/photocraft) |
-| <img src="https://raw.githubusercontent.com/storytold/vectorcraft/main/assets/app-icon/hicolor/64x64/apps/ai.storyteller.vectorcraft.png" alt="" width="32" height="32"> | **VectorCraft** | Vector illustration | [GitHub](https://github.com/storytold/vectorcraft) | [Website](https://getartcraft.com/apps/vectorcraft) |
-| <img src="https://raw.githubusercontent.com/storytold/filmcraft/main/assets/app-icon/hicolor/64x64/apps/ai.storyteller.filmcraft.png" alt="" width="32" height="32"> | **FilmCraft** | Video editing, color and sound | [GitHub](https://github.com/storytold/filmcraft) | [Website](https://getartcraft.com/apps/filmcraft) |
-| <img src="https://raw.githubusercontent.com/storytold/lightcraft/main/assets/app-icon/hicolor/64x64/apps/ai.storyteller.lightcraft.png" alt="" width="32" height="32"> | **LightCraft** | Photo library and raw development | [GitHub](https://github.com/storytold/lightcraft) | [Website](https://getartcraft.com/apps/lightcraft) |
-| <img src="https://raw.githubusercontent.com/storytold/pdfcraft/main/assets/app-icon/hicolor/64x64/apps/ai.storyteller.pdfcraft.png" alt="" width="32" height="32"> | **PdfCraft** | Reading, organizing and protecting PDFs | [GitHub](https://github.com/storytold/pdfcraft) | [Website](https://getartcraft.com/apps/pdfcraft) |
-| <img src="https://raw.githubusercontent.com/storytold/effectcraft/main/assets/app-icon/hicolor/64x64/apps/ai.storyteller.effectcraft.png" alt="" width="32" height="32"> | **EffectCraft** | Motion graphics and visual effects | [GitHub](https://github.com/storytold/effectcraft) | [Website](https://getartcraft.com/apps/effectcraft) |
-| <img src="https://raw.githubusercontent.com/storytold/designcraft/main/assets/app-icon/hicolor/64x64/apps/ai.storyteller.designcraft.png" alt="" width="32" height="32"> | **DesignCraft** | Page layout and publishing | [GitHub](https://github.com/storytold/designcraft) | [Website](https://getartcraft.com/apps/designcraft) |
-| <img src="https://raw.githubusercontent.com/storytold/figcraft/main/assets/app-icon/hicolor/64x64/apps/ai.storyteller.figcraft.png" alt="" width="32" height="32"> | **FigCraft** | Interface design and prototyping | [GitHub](https://github.com/storytold/figcraft) | [Website](https://getartcraft.com/apps/figcraft) |
-| <img src="https://raw.githubusercontent.com/storytold/wordcraft/main/assets/app-icon/hicolor/64x64/apps/ai.storyteller.wordcraft.png" alt="" width="32" height="32"> | **WordCraft** | Word processing and documents | [GitHub](https://github.com/storytold/wordcraft) | [Website](https://getartcraft.com/apps/wordcraft) |
-| <img src="https://raw.githubusercontent.com/storytold/soundcraft/main/assets/app-icon/hicolor/64x64/apps/ai.storyteller.soundcraft.png" alt="" width="32" height="32"> | **SoundCraft** | Audio recording and editing | [GitHub](https://github.com/storytold/soundcraft) | [Website](https://getartcraft.com/apps/soundcraft) |
-| <img src="https://raw.githubusercontent.com/storytold/deckcraft/main/assets/app-icon/hicolor/64x64/apps/ai.storyteller.deckcraft.png" alt="" width="32" height="32"> | **DeckCraft** | Presentations and slide decks | [GitHub](https://github.com/storytold/deckcraft) | [Website](https://getartcraft.com/apps/deckcraft) |
-| <img src="https://raw.githubusercontent.com/storytold/cadcraft/main/assets/app-icon/hicolor/64x64/apps/ai.storyteller.cadcraft.png" alt="" width="32" height="32"> | **CADCraft** | Computer-aided design | [GitHub](https://github.com/storytold/cadcraft) | [Website](https://getartcraft.com/apps/cadcraft) |
-| <img src="https://raw.githubusercontent.com/storytold/gridcraft/main/assets/app-icon/hicolor/64x64/apps/ai.storyteller.gridcraft.png" alt="" width="32" height="32"> | **GridCraft** | Spreadsheets and data | [GitHub](https://github.com/storytold/gridcraft) | [Website](https://getartcraft.com/apps/gridcraft) |
-| <img src="https://raw.githubusercontent.com/storytold/texturecraft/main/assets/app-icon/hicolor/64x64/apps/ai.storyteller.texturecraft.png" alt="" width="32" height="32"> | **TextureCraft** | 3D texture painting | [GitHub](https://github.com/storytold/texturecraft) | [Website](https://getartcraft.com/apps/texturecraft) |
-| <img src="https://raw.githubusercontent.com/storytold/craft-anything/main/assets/app-icon/hicolor/64x64/apps/ai.storyteller.craft-anything.png" alt="" width="32" height="32"> | **Craft Anything** | See how any software works, then build your own | [GitHub](https://github.com/storytold/craft-anything) | [Website](https://getartcraft.com/apps/craft-anything) |
-| <img src="https://raw.githubusercontent.com/tangency-labs/solidcraft/main/assets/icons/app/linux/exports/hicolor/64x64/apps/io.tangencylabs.solidcraft.png" alt="" width="32" height="32"> | **SolidCraft** | Parametric 3D CAD by Tangency Labs (community app) | [GitHub](https://github.com/tangency-labs/solidcraft) | |
-| <img src="https://raw.githubusercontent.com/storytold/anicraft/main/assets/app-icon/hicolor/64x64/apps/ai.storyteller.anicraft.png" alt="" width="32" height="32"> | **AniCraft** | 2D vector animation | [GitHub: AniCraft](https://github.com/storytold/anicraft) | [Website](https://getartcraft.com/apps/anicraft) |
-|  | **ArtCraft** | AI-assisted image and video creation | [GitHub: ArtCraft](https://github.com/storytold/artcraft) | [Website](https://getartcraft.com/) |
-| <img src="https://raw.githubusercontent.com/storytold/craft-launcher/main/assets/app-icon/hicolor/64x64/apps/ai.storyteller.artcraft-launcher.png" alt="" width="32" height="32"> | **ArtCraft Launcher** | Discover and install Craft apps | [GitHub: ArtCraft Launcher](https://github.com/storytold/craft-launcher) | [Releases](https://github.com/storytold/craft-launcher/releases) |
-| <img src="https://raw.githubusercontent.com/storytold/fontcraft/main/assets/app-icon/hicolor/64x64/apps/ai.storyteller.fontcraft.png" alt="" width="32" height="32"> | **FontCraft** | Browse, compare and manage fonts | [GitHub: FontCraft](https://github.com/storytold/fontcraft) |  |
-| <img src="https://raw.githubusercontent.com/storytold/loopcraft/main/assets/app-icon/hicolor/64x64/apps/ai.storyteller.loopcraft.png" alt="" width="32" height="32"> | **LoopCraft** | Beats, patterns and songs | [GitHub: LoopCraft](https://github.com/storytold/loopcraft) |  |
-| <img src="https://raw.githubusercontent.com/storytold/materialcraft/main/assets/app-icon/hicolor/64x64/apps/ai.storyteller.materialcraft.png" alt="" width="32" height="32"> | **MaterialCraft** | Procedural materials | [GitHub: MaterialCraft](https://github.com/storytold/materialcraft) | [Website](https://getartcraft.com/apps/materialcraft) |
-| <img src="https://raw.githubusercontent.com/storytold/stencilcraft/main/assets/app-icon/hicolor/64x64/apps/ai.storyteller.stencilcraft.png" alt="" width="32" height="32"> | **StencilCraft** | Stencil design and cutting preparation | [GitHub: StencilCraft](https://github.com/storytold/stencilcraft) |  |
-
-And [**ArtCraft**](https://getartcraft.com/) itself, our AI image and video studio for artists who want real control.
-
-<br>
-
-<p align="center">
-  <a href="https://discord.gg/artcraft"><img alt="Join the ArtCraft community on Discord" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a>
-</p>
-
-<h3 align="center">Come make things with us</h3>
-
-<p align="center">
-  Our Discord is where artists of every kind hang out: people who paint, shoot, draw, cut film,
-  set type, and people still figuring out what they like to make. Share what you're working on,
-  ask for help, tell us what's broken, or tell us what you wish these tools could do.
-  Whatever your medium and however long you've been at it, you're welcome here.
-</p>
-
-<p align="center">
-  <a href="https://discord.gg/artcraft"><b>discord.gg/artcraft</b></a> ·
-  <a href="https://getartcraft.com/">getartcraft.com</a> ·
-  <a href="https://getartcraft.com/apps">The Crafting Apps</a> ·
-  <a href="https://getartcraft.com/apps/wordcraft">WordCraft</a>
-</p>
-
-## License and credits
-
-WordCraft is dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
-Copyright (c) 2026 ArtCraft Team and the WordCraft contributors. Required notices are in [NOTICE](NOTICE).
-
-Bundled fonts, icons, images and other assets keep their own open licenses; each one is listed
-with its author, source and license in [ATTRIBUTION.md](ATTRIBUTION.md).
-
-English spelling first tries a matching Hunspell dictionary from the Dictionaries folder.
-Otherwise it uses dialect-specific SCOWL 2026 dictionaries when built with language data;
-without it, spelling falls back to system Hunspell dictionaries or Grady Ward's public-domain
-Moby Hyphenator II word list. English hyphenation uses the Moby list and patterns trained from it. Polish spelling reads the Hunspell `pl_PL` dictionary installed on the system (not bundled), as
-do Russian, Portuguese, Czech, Italian, Croatian and Turkish spelling (how to install them:
-[docs/spelling-dictionaries.md](docs/spelling-dictionaries.md)), and
-Polish hyphenation the TeX patterns by Hanna Kołodziejska, Bogusław Jackowski and Marek Ryćko (MIT
-option). The sample documents and templates are original text written for WordCraft.
-
-The ArtCraft name, wordmark and logos in [`docs/brand/`](docs/brand/) are trademarks of the
-ArtCraft Team and are not covered by this license. They may be used only unmodified, and only as
-part of this repository and WordCraft, under [`docs/brand/LICENSE-brand.txt`](docs/brand/LICENSE-brand.txt).
-Forks and modified versions must remove them.
-
-<p align="center">
-  <a href="https://getartcraft.com/"><img alt="ArtCraft" src="docs/brand/artcraft-mark.svg" width="28"></a><br>
-  <sub>Made by the <a href="https://getartcraft.com/">ArtCraft</a> team and community.</sub>
-</p>
+[WordCraft](https://github.com/storytold/wordcraft) 是 ArtCraft 团队用 Rust 开发的开源文字处理器，支持读写 DOCX、样式、表格、批注、修订和引用。本项目在原有编辑器上适配 Android，保留功能区和桌面式文档操作，方便在平板上使用触屏、键盘和鼠标。
+
+这是社区测试版，与上游独立发布。下文介绍 Android 分支的实现，下载时请以对应构建的提交内容为准。涉及输入法、系统字体和多窗口的表现可能因设备而异。
+
+## 下载与安装
+
+1. 打开 [WordCraft Android 构建列表](https://github.com/dxdxma/wordcraft-android-CNfix/actions/workflows/android-smoke-build.yml?query=branch%3Aandroid-smoke-build)，选择最近一次带绿色对勾的构建。
+2. 登录 GitHub，在页面底部的 **Artifacts** 下载 `WordCraft-Android-编号`，解压后安装 `WordCraft-Android-编号-arm64-v8a.apk`。请跳过供签名任务使用的 `signing-input`。
+3. 首次安装时按系统提示允许安装。升级前请保存文档。当前构建使用固定测试签名，同包名、同签名的较新版本可覆盖安装。
+
+| 项目 | 当前配置 |
+| --- | --- |
+| 系统与架构 | Android 9（API 28）及以上，ARM64，需支持 OpenGL ES 3.0 |
+| 包名 | `ai.storyteller.wordcraft.android` |
+| 版本 | `build-编号`，对应 GitHub Actions 构建编号 |
+| 下载有效期 | 签名 APK 产物保留 14 天 |
+
+旧测试包如果签名不同，系统可能拒绝覆盖安装。**卸载前请备份文档、导入字体的原文件和需要保留的数据**，卸载会清除应用私有文件。
+
+## Android 优化一览
+
+### 中文显示与输入
+
+- **内置简体和繁体中文。** 编译时包含简体、繁体中文语言资源，构建过程检查两套翻译文件。
+- **中文显示优先适配系统字体。** 界面、顶部文件名框和文档可使用设备的中文字体，改善中文显示为方框和部分汉字缺失的问题。设备提供合适的粗体字形时，中文也可以使用相应字重。
+- **改善中文输入与键盘收起体验。** 调整输入法连接和组词提交，支持单个汉字上屏、连续中文输入和粘贴。点按编辑区后根据焦点唤起键盘，取消会在用户主动收起后再次拉起键盘的定时检查。
+
+### 触摸、鼠标与编辑
+
+- **长按拖选，松手保留选区。** 手指滑动浏览文档，长按后拖动选择文字。拖选松手保留选区，原地长按仍可打开上下文菜单。
+- **鼠标操作更接近桌面习惯。** 鼠标按键、移动和滚轮使用独立事件。按住左键拖动可选字，右键可打开菜单。调整选区浮动工具栏与右键菜单的显示层次，减少重复工具栏和阴影覆盖。
+- **手指滚动默认跟手，速度可调。** 在 **选项 → 高级 → 滚动** 中调整触控板滚动速度。Android 文档的手指滚动也使用该设置。未设置时默认超慢（1×），另有慢（2×）、正常（4×）和快（8×）。保留已有速度偏好，鼠标滚轮单独设置。
+- **长按可连续撤销或恢复。** 左上角快速访问工具栏的撤销和恢复支持单击一步或长按连续执行。按住约 450 毫秒后开始重复，每次间隔约 120 毫秒。松手、移出按钮或没有更多历史记录时停止。
+
+### 界面与窗口
+
+- **文件侧边栏动画支持单独开关。** 点击“文件”可展开开始页，即使没有打开文档也有过渡动画。返回时蓝色侧栏向左退出，其他元素淡出。可在 **选项 → 高级 → 动画 → 文件侧边栏动画** 中关闭，动画仍受全局设置影响。
+- **标题栏和功能区对齐，按钮留出边距。** 移除主界面的 Follow 按钮，调整共享按钮的上、下和右侧留白，增加头像与搜索框间距。根据功能区位置对齐头像和共享按钮中心、搜索框右边缘和编辑按钮右边缘。
+- **点击整个搜索框都能查看建议。** 点按搜索框文字区域或放大镜都可以打开命令建议，窄窗口保留紧凑搜索入口。
+- **多窗口使用系统控件。** 分屏和自由窗口模式下恢复系统栏，由系统提供可用的窗口控件。实际按钮由设备系统决定。未加入额外的应用内退出按钮。
+- **接入 Android 文件和剪贴板服务。** 接入 Android 文件选择器、保存流程和剪贴板。编辑重要文档时请先保存，再使用系统窗口关闭按钮。
+
+## 字体管理
+
+打开 **文件 → 选项 → 字体**。默认只显示用户导入的字体，打开“显示系统字体”查看完整列表。可搜索字体名称、筛选“仅禁用”、逐个启用或禁用，或使用“全部启用”恢复所有字体。统计、筛选和操作分行显示。
+
+**禁用会影响已有文档。** 字体会从选择列表中隐藏，已使用该字体的文字改用替代字体显示，换行和分页可能变化。重新启用后可以恢复。隐藏系统字体列表本身不会禁用系统字体。
+
+### 添加单个字体
+
+点击“导入字体或字体包…”选择字体文件，确认后立即生效。支持 TTF、OTF、TTC、OTC、WOFF、WOFF2。也可以在 Android 文件管理器中对 TTF、OTF 使用“打开方式 → WordCraft”。导入后会刷新字体列表。
+
+### 从 ZIP 批量导入
+
+1. 选择 ZIP，按钮旁显示读取和扫描进度。后台遍历各层文件夹，校验字体并统计重复、无效或不支持的文件。嵌套的 ZIP 不会再次解压。
+2. 扫描完成后，确认窗口列出可导入的字体文件、字形名称、路径和大小。默认全选，可取消勾选。字体集合按文件选择。
+3. 本次所选与之前待生效的文件合计超过 **20 个文件或 64 MiB** 时，应用再次询问。点击“取消”回到选择窗口，保留勾选状态。
+4. 保存成功后，字体页显示提示横幅。**字体包在下次完全启动 WordCraft 时生效**，当前文档不会因批量导入逐个重新排版。切到后台再切回来可能仍是同一次运行。
+
+建议按需勾选，字体越多，启动时的内存和加载时间可能越大。单个文件和解码后的单个字体各限 50 MiB，ZIP 最多 512 MiB、10,000 个条目，字体扫描展开量及待加载字体各限 512 MiB。用户字体上限为 1,000 个文件。
+
+### 字体存储和共享
+
+字体保存在应用私有目录 `files/fonts`。待生效的字体包单独保存在 `files/pending-fonts`。已安装字体可通过只读接口 `content://ai.storyteller.wordcraft.android.fonts/fonts` 共享给具备签名权限、使用同一证书的兼容应用。此接口由 WordCraft 提供，卸载后其他应用无法再通过它读取字体。请自行保留原始字体文件并遵守各字体授权。
+
+## 开发与构建
+
+Android 代码维护在 [android-smoke-build 分支](https://github.com/dxdxma/wordcraft-android-CNfix/tree/android-smoke-build)。推送到该分支会触发 [GitHub Actions 工作流](https://github.com/dxdxma/wordcraft-android-CNfix/blob/android-smoke-build/.github/workflows/android-smoke-build.yml)。
+
+构建时取 [上游 main](https://github.com/storytold/wordcraft/tree/main) 的当前源码，叠加固定版本的 [CraftWord Android 适配层](https://github.com/HansaraKehan/CraftWord/tree/7a05f1478fa7869bbf6fce3ca3ead3de1cbb8b1a) 和本项目补丁。补丁独立维护，无需手工把整套 Android 改动合入上游。若上游更改了相关接口，仍需检查补丁是否适用。
+
+| [android/](https://github.com/dxdxma/wordcraft-android-CNfix/tree/android-smoke-build/android) 中的文件 | 用途 |
+| --- | --- |
+| `host.patch`、`apply_layer.py` | Android 宿主、文件访问、输入、手势、窗口和设置 |
+| `interface.patch`、`widgets.patch` | 标题栏、功能区、侧边栏动画、搜索和弹出菜单 |
+| `system-fonts.patch`、`font-options.patch` | 中文字体、字体设置、禁用与替代显示 |
+| `font_batch.rs`、`font_batch.java.inc` | ZIP 扫描、勾选、确认、暂存与启动加载 |
+| `CraftFonts.java` | 同签名应用的只读字体接口 |
+
+工作流缓存 Android NDK、Rust 工具链、依赖和工作区编译产物。缓存命中后仍会编译有变化的部分。构建和签名分为独立任务，签名材料不存放在源码中。自行构建时请使用自己的签名配置。
+
+## 测试与反馈
+
+请附上构建编号、设备型号、系统版本、输入方式和复现步骤。涉及字体时，请提供字体名称和格式。涉及排版时，请使用不含敏感信息的示例文档。
+
+目前需要重点实测不同输入法下的键盘收起、长按拖选、持续撤销与恢复、大型字体包启动耗时和多窗口表现。绘图笔可用性、手写笔适配、滚动惯性和批量撤销历史列表的交互仍待完善。
+
+## 致谢与许可
+
+感谢 [ArtCraft / WordCraft](https://github.com/storytold/wordcraft)、[HansaraKehan / CraftWord](https://github.com/HansaraKehan/CraftWord) 以及上游翻译和开源社区的贡献。原项目介绍见 [WordCraft README](https://github.com/storytold/wordcraft/blob/main/README.md)。仓库附有 [MIT](LICENSE-MIT) 和 [Apache-2.0](LICENSE-APACHE) 许可，第三方组件和字体按各自许可使用。
