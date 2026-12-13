@@ -92,13 +92,25 @@ edit_android(title, anchor, """    rects.push(out.response.rect);
     }
     super::union(rects)
 }""")
+# ui.quit checks all open documents. Only an approved quit can finish the task.
+host = "apps/wordcraft-android/src/lib.rs"
 anchor = "        self.word.logic(ctx);"
-edit_android("apps/wordcraft-android/src/lib.rs", anchor, anchor + """
+edit_android(host, anchor, anchor + """
         if self.word.quit_requested && self.word.close_requested() {
-            let _ = with_activity(&self.android, |env, activity| {
-                env.call_method(activity, "finish", "()V", &[])?;
+            let due = Instant::now().checked_sub(Duration::from_secs(10)).unwrap_or_else(Instant::now);
+            self.last_check = due;
+            self.recents_checked = due;
+            self.save_prefs();
+            self.sync_recents();
+            let posted = with_activity(&self.android, |env, activity| {
+                env.call_method(activity, "finishApprovedQuit", "()V", &[])?;
                 Ok(())
             });
+            if posted.is_some() {
+                return;
+            }
+            self.word.quit_requested = false;
+            log::error!("Failed to post Android quit");
         }""")
 
 android = Path("packaging/android")
@@ -113,3 +125,29 @@ edit_android(manifest, "</application>", """    <provider android:name="ai.story
             android:permission="ai.storyteller.wordcraft.android.permission.READ_FONTS"
             android:exported="true" android:grantUriPermissions="false" />
     </application>""")
+
+# Keep the font provider independent of the single-use native event loop.
+activity = "ai.storyteller.wordcraft.WordCraftActivity"
+anchor = f'<activity android:name="{activity}"'
+edit_android(manifest, anchor, anchor + ' android:process=":editor"')
+java = provider.with_name("WordCraftActivity.java")
+anchor = "public class WordCraftActivity extends NativeActivity {"
+edit_android(java, anchor, anchor + """
+    private boolean approvedQuit;
+
+    public void finishApprovedQuit() {
+        runOnUiThread(() -> {
+            if (approvedQuit || isFinishing() || isDestroyed()) return;
+            approvedQuit = true;
+            finishAndRemoveTask();
+        });
+    }
+
+    @Override public void onDestroy() {
+        boolean endEditor = approvedQuit && isFinishing() && !isChangingConfigurations();
+        super.onDestroy();
+        // winit cannot start a second event loop in this process. Only retire
+        // the isolated editor after NativeActivity has shut down the first one.
+        if (endEditor) android.os.Process.killProcess(android.os.Process.myPid());
+    }
+""")
