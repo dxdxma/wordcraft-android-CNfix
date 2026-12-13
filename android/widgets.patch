@@ -28,3 +28,28 @@
                  .sense(Sense::CLICK | Sense::FOCUS)
                  .priority(HitPriority::new(HitLevel::Edge, 0))
                  .over()
+--- a/crates/font-manager/src/picker.rs
++++ b/crates/font-manager/src/picker.rs
+@@ -496,4 +496,6 @@
+     /// Starred families, in star order.
+     pub favorites: Vec<String>,
++    /// Families disabled for document use. Keep stars and history for re-enabling.
++    pub disabled: std::collections::BTreeSet<String>,
+     /// Most recent first, at most [`FontPickerSettings::recent_limit`].
+     pub recent: Vec<String>,
+@@ -515,4 +517,5 @@
+         FontPickerSettings {
+             favorites: Vec::new(),
++            disabled: Default::default(),
+             recent: Vec::new(),
+             recent_limit: 10,
+--- a/crates/font-manager/src/picker/rank.rs
++++ b/crates/font-manager/src/picker/rank.rs
+@@ -1032,4 +1032,7 @@
+     let matcher = Matcher::new(language.folder, listing.query);
+     let (mut rows, ranked_now) = infos.ranked(catalog, listing, language, english);
++    if let Some(settings) = settings && !settings.disabled.is_empty() {
++        rows.retain(|row| !settings.disabled.contains(&row.family));
++    }
+     if filters.favorites {
+         rows.retain(|r| r.starred);

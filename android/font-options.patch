@@ -1,0 +1,323 @@
+--- a/crates/fonts/src/fontdb.rs
++++ b/crates/fonts/src/fontdb.rs
+@@ -84,4 +84,5 @@
+ pub struct FontDb {
+     faces: RwLock<Vec<Arc<FontFace>>>,
++    disabled: RwLock<std::collections::BTreeSet<String>>,
+     outlines: Mutex<BoundedCache<(u32, u32), Arc<BezPath>>>,
+     /// Screen-hinted outlines per (face, glyph, ppem bits); `None` where the face can't be hinted.
+@@ -162,4 +163,5 @@
+         Self {
+             faces: RwLock::new(faces),
++            disabled: RwLock::default(),
+             outlines: Mutex::new(BoundedCache::new(face::OUTLINE_CACHE_MAX)),
+             hinted: Mutex::new(BoundedCache::new(face::HINTED_CACHE_MAX)),
+--- a/crates/fonts/src/fontdb/user.rs
++++ b/crates/fonts/src/fontdb/user.rs
+@@ -559,4 +559,32 @@
+     /// Forget cached fallback choices and tell watchers ([`FontDb::generation`]).
+     fn fonts_changed(&self) {
++        self.invalidate_document_fonts();
++    }
++
++    /// Toggle all styles without unregistering files or changing the document.
++    pub fn set_disabled_families(&self, names: &std::collections::BTreeSet<String>) {
++        {
++            let mut disabled = self.disabled.write().unwrap_or_else(|e| e.into_inner());
++            if &*disabled == names { return; }
++            disabled.clone_from(names);
++        }
++        #[cfg(not(target_arch = "wasm32"))]
++        self.sys.lock().unwrap_or_else(|e| e.into_inner()).misses.clear();
++        self.invalidate_document_fonts();
++    }
++
++    pub(super) fn enabled_family(&self, family: &str) -> bool {
++        !self.disabled.read().unwrap_or_else(|e| e.into_inner()).contains(family)
++    }
++
++    /// Canonical names only: a legacy style name is not an independent switch.
++    pub fn document_families(&self) -> std::collections::BTreeSet<String> {
++        let mut names: std::collections::BTreeSet<_> = self.read_faces().iter().map(|f| f.family.clone()).collect();
++        #[cfg(not(target_arch = "wasm32"))]
++        names.extend(self.read_catalog().iter().map(|c| c.family.clone()));
++        names
++    }
++
++    fn invalidate_document_fonts(&self) {
+         self.generation.fetch_add(1, Ordering::AcqRel);
+         *self.fallbacks.write().unwrap_or_else(|e| e.into_inner()) = super::FallbackCache::default();
+--- a/crates/fonts/src/fontdb/lookup.rs
++++ b/crates/fonts/src/fontdb/lookup.rs
+@@ -39,5 +39,5 @@
+         self.find(FALLBACK_FAMILY, style)
+             .or_else(|| self.find(FALLBACK_FAMILY, "Regular"))
+-            .or_else(|| self.read_faces().first().cloned())
++            .or_else(|| self.read_faces().iter().find(|f| self.enabled_family(&f.family)).cloned())
+             .unwrap_or_else(last_resort_face)
+     }
+@@ -90,5 +90,5 @@
+         let mut face = make_face(FontBytes::Owned(data), found.index, found.family, found.style, found.legacy, found.coords)?;
+         face.local_names = found.local;
+-        Some(Arc::new(face))
++        self.enabled_family(&face.family).then(|| Arc::new(face))
+     }
+ 
+@@ -113,9 +113,10 @@
+     /// names and exact full or PostScript face names count.
+     pub fn has_family(&self, family: &str) -> bool {
+-        if self.is_loaded(family) {
++        if self.read_faces().iter().any(|f| f.named(family) && self.enabled_family(&f.family)) {
+             return true;
+         }
+         #[cfg(not(target_arch = "wasm32"))]
+         if self.read_catalog().iter().any(|c| {
++            if !self.enabled_family(&c.family) { return false; }
+             c.family.eq_ignore_ascii_case(family)
+                 || c.legacy.eq_ignore_ascii_case(family)
+@@ -125,5 +126,5 @@
+             return true;
+         }
+-        self.english_family(family).is_some()
++        self.english_family(family).is_some_and(|name| self.enabled_family(&name))
+     }
+ 
+@@ -176,4 +177,8 @@
+ 
+     pub(super) fn find(&self, family: &str, style: &str) -> Option<Arc<FontFace>> {
++        self.find_installed(family, style).filter(|face| self.enabled_family(&face.family))
++    }
++
++    fn find_installed(&self, family: &str, style: &str) -> Option<Arc<FontFace>> {
+         if style.contains('{') {
+             {
+--- a/crates/fonts/src/fontdb/fallback.rs
++++ b/crates/fonts/src/fontdb/fallback.rs
+@@ -160,5 +160,5 @@
+     fn loaded_fallback(&self, c: char, exclude: u32) -> (Option<Arc<FontFace>>, usize) {
+         let faces = self.read_faces();
+-        let mut order: Vec<&Arc<FontFace>> = faces.iter().filter(|f| f.id != exclude).collect();
++        let mut order: Vec<&Arc<FontFace>> = faces.iter().filter(|f| f.id != exclude && self.enabled_family(&f.family)).collect();
+         // Right-to-left letters prefer a font made for the script, so a word isn't split across
+         // fonts (that breaks Arabic joining). Emoji prefer a colour emoji font.
+@@ -252,5 +252,5 @@
+             // other characters may already be covered by loaded faces).
+             for c in chars {
+-                if self.read_faces().iter().any(|f| f.id != exclude && f.covers(*c)) {
++                if self.read_faces().iter().any(|f| f.id != exclude && self.enabled_family(&f.family) && f.covers(*c)) {
+                     continue;
+                 }
+@@ -306,5 +306,5 @@
+         // run's characters come sorted).
+         let complex = chars.iter().copied().find(|c| crate::needs_layout_tables(*c));
+-        let found = fallback_order(&faces, exclude, rtl, complex).into_iter().find(|f| chars.iter().all(|c| f.covers(*c))).cloned();
++        let found = fallback_order(&faces, exclude, rtl, complex).into_iter().find(|f| self.enabled_family(&f.family) && chars.iter().all(|c| f.covers(*c))).cloned();
+         (found, faces.len())
+     }
+@@ -375,5 +375,5 @@
+         if base.is_none() || base.as_ref().is_some_and(|f| f.is_serif() != prefer_serif) {
+             for c in chars {
+-                if self.read_faces().iter().any(|f| f.id != exclude && f.covers(*c) && f.is_serif() == prefer_serif) {
++                if self.read_faces().iter().any(|f| f.id != exclude && self.enabled_family(&f.family) && f.covers(*c) && f.is_serif() == prefer_serif) {
+                     continue;
+                 }
+@@ -416,5 +416,5 @@
+         let rtl = chars.iter().any(|c| crate::is_rtl(*c) || arabic_block(*c));
+         let complex = chars.iter().copied().find(|c| crate::needs_layout_tables(*c));
+-        let mut candidates: Vec<&Arc<FontFace>> = faces.iter().filter(|f| f.id != exclude && chars.iter().all(|c| f.covers(*c))).collect();
++        let mut candidates: Vec<&Arc<FontFace>> = faces.iter().filter(|f| f.id != exclude && self.enabled_family(&f.family) && chars.iter().all(|c| f.covers(*c))).collect();
+         let rank = |f: &FontFace| {
+             if rtl { RTL_FALLBACKS.iter().position(|n| f.family.eq_ignore_ascii_case(n)).unwrap_or(RTL_FALLBACKS.len()) } else { 0 }
+@@ -454,5 +454,5 @@
+         }
+         let covered = |db: &FontDb| {
+-            db.read_faces().iter().any(|f| f.covers(c) && style.is_none_or(|(exclude, prefer_serif)| f.id != exclude && f.is_serif() == prefer_serif))
++            db.read_faces().iter().any(|f| db.enabled_family(&f.family) && f.covers(c) && style.is_none_or(|(exclude, prefer_serif)| f.id != exclude && f.is_serif() == prefer_serif))
+         };
+         let cataloged: Vec<String> = self.read_catalog().iter().map(|e| e.family.clone()).collect();
+@@ -484,5 +484,5 @@
+             return true;
+         }
+-        if style.is_none() || !self.read_faces().iter().any(|f| f.covers(c)) {
++        if style.is_none() || !self.read_faces().iter().any(|f| self.enabled_family(&f.family) && f.covers(c)) {
+             let mut sys = self.sys.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+             if sys.misses.len() >= SYS_MISSES_MAX {
+@@ -567,5 +567,5 @@
+         let covered = |db: &FontDb| {
+             db.read_faces().iter().any(|f| {
+-                style.is_none_or(|(exclude, prefer_serif)| f.id != exclude && f.is_serif() == prefer_serif) && chars.iter().all(|c| f.covers(*c))
++                db.enabled_family(&f.family) && style.is_none_or(|(exclude, prefer_serif)| f.id != exclude && f.is_serif() == prefer_serif) && chars.iter().all(|c| f.covers(*c))
+             })
+         };
+--- a/crates/engine/src/cmd/options.rs
++++ b/crates/engine/src/cmd/options.rs
+@@ -8,5 +8,5 @@
+ 
+ /// Options panes, in the order the page lists them (the `pane` param of `file.options`).
+-pub const PANES: [&str; 8] = ["general", "display", "proofing", "save", "language", "accessibility", "advanced", "agents"];
++pub const PANES: [&str; 9] = ["general", "display", "proofing", "save", "language", "fonts", "accessibility", "advanced", "agents"];
+ 
+ /// Longest initials kept, in characters.
+--- a/crates/ui-egui/src/app/prefs.rs
++++ b/crates/ui-egui/src/app/prefs.rs
+@@ -32,4 +32,5 @@
+     pub fn apply_prefs(&mut self, ui: Prefs) {
+         self.ui = ui;
++        wordcraft_fonts::FontDb::global().set_disabled_families(&self.ui.font_picker.disabled);
+         self.ui.backstage = false;
+         // Word opens on Home every launch, so the tab the settings hold is not restored. Going File
+--- a/crates/ui-egui/src/chrome.rs
++++ b/crates/ui-egui/src/chrome.rs
+@@ -521,4 +521,5 @@
+         self.ui.font_picker.recent.hash(&mut h);
+         self.ui.font_picker.favorites.hash(&mut h);
++        self.ui.font_picker.disabled.hash(&mut h);
+         self.ui.dark_page.hash(&mut h);
+         self.font_generation.hash(&mut h);
+--- a/crates/ui-egui/src/options.rs
++++ b/crates/ui-egui/src/options.rs
+@@ -651,5 +651,6 @@
+ 
+         let agents = PageSpec::custom("agents", tl!("Agents"));
+-        vec![general, display, proofing, save, language, accessibility, advanced, agents]
++        let fonts = PageSpec::custom("fonts", tl!("Fonts"));
++        vec![general, display, proofing, save, language, fonts, accessibility, advanced, agents]
+     }
+ 
+@@ -784,4 +785,5 @@
+ 
+     fn custom_page(&mut self, ui: &mut Ui, page: &str) -> bool {
++        if page == "fonts" { return document_fonts(self.app, ui); }
+         if page != "agents" {
+             return false;
+@@ -801,4 +803,9 @@
+ 
+     fn reset_page(&mut self, page: &str) {
++        if page == "fonts" {
++            self.app.ui.font_picker.disabled.clear();
++            wordcraft_fonts::FontDb::global().set_disabled_families(&self.app.ui.font_picker.disabled);
++            return;
++        }
+         for (key, value) in self.defaults(page) {
+             self.set(key, value);
+@@ -1140,4 +1147,97 @@
+ }
+ 
++#[derive(Clone, Default)]
++struct FontSearch {
++    query: String,
++    disabled_only: bool,
++    imported_only: bool,
++}
++
++fn document_fonts(app: &mut WordApp, ui: &mut Ui) -> bool {
++    let db = wordcraft_fonts::FontDb::global();
++    let lang = crate::i18n::current().code();
++    let zh = lang.starts_with("zh");
++    let names: std::collections::HashMap<_, _> = db.localized_names(lang).into_iter().collect();
++    let imported: std::collections::BTreeSet<_> = db.user_fonts().iter().flat_map(|f| f.families()).collect();
++    let mut families = db.document_families();
++    families.extend(app.font_catalog().listed_families().iter().cloned());
++    families.extend(imported.iter().cloned());
++    let disabled = &mut app.ui.font_picker.disabled;
++    families.extend(disabled.iter().cloned());
++    families.remove("");
++    let mut filter = FontSearch::default();
++    let mut changed = false;
++    Text::new(if zh { "禁用后，现有文档也会用替代字体显示，换行和页数可能变化。重新启用即可恢复。" }
++        else { "Disabled fonts are substituted in existing documents. Line and page breaks may change." })
++        .role(TypeRole::Caption).show(ui);
++    Row::new().show(ui, |ui, cx| {
++        let search = &mut *cx.keep::<FontSearch>();
++        let label = if zh { "搜索字体" } else { "Search fonts" };
++        TextField::new(label, Bind::bound(&mut search.query)).limit(160).placeholder(label).show(ui);
++        if Button::new(if zh { "清除" } else { "Clear" }).enabled(!search.query.is_empty()).show(ui).clicked() {
++            search.query.clear();
++        }
++        filter = search.clone();
++    });
++    Row::new().show(ui, |ui, cx| {
++        let state = &mut *cx.keep::<FontSearch>();
++        let count = disabled.len();
++        let caption = if zh { format!("共 {} 个字体族，已禁用 {count} 个", families.len()) }
++            else { format!("{} families, {count} disabled", families.len()) };
++        Text::new(caption).role(TypeRole::Caption).show(ui);
++        if craft::ui::choice::Switch::new(Bind::given(state.disabled_only))
++            .label(if zh { "仅禁用" } else { "Disabled only" }).show(ui).response.clicked() {
++            state.disabled_only = !state.disabled_only;
++        }
++        if craft::ui::choice::Switch::new(Bind::given(state.imported_only))
++            .label(if zh { "仅导入" } else { "Imported only" }).show(ui).response.clicked() {
++            state.imported_only = !state.imported_only;
++        }
++        filter.disabled_only = state.disabled_only;
++        filter.imported_only = state.imported_only;
++        if Button::new(if zh { "全部启用" } else { "Enable all" }).enabled(count > 0).show(ui).clicked() {
++            disabled.clear();
++            changed = true;
++        }
++    });
++    let query = filter.query.trim().to_lowercase();
++    let rows: Vec<_> = families.into_iter().filter(|family| {
++        (!filter.disabled_only || disabled.contains(family)) && (!filter.imported_only || imported.contains(family))
++            && (query.is_empty() || family.to_lowercase().contains(&query)
++                || names.get(family).is_some_and(|n| n.to_lowercase().contains(&query)))
++    }).collect();
++    if rows.is_empty() {
++        Text::new(if zh { "没有符合条件的字体" } else { "No matching fonts" }).show(ui);
++    }
++    let picked = std::cell::Cell::new(None::<String>);
++    let picked_ref = &picked;
++    let source = keyed(&rows, |f: &String| f.clone());
++    List::new(tl!("Fonts")).max_rows(10).show_items(ui, &source, &mut |family, _| {
++        let family = family.clone();
++        let off = disabled.contains(&family);
++        let mut title = match names.get(&family) {
++            Some(n) if n != &family => format!("{n}  ·  {family}"),
++            _ => family.clone(),
++        };
++        if imported.contains(&family) { title.push_str(if zh { " · 已导入" } else { " · Imported" }); }
++        if off { title.push_str(if zh { " · 已禁用" } else { " · Disabled" }); }
++        let action = match (zh, off) {
++            (true, true) => "启用", (true, false) => "禁用", (false, true) => "Enable", _ => "Disable",
++        };
++        ListRow::new(title).trailing_field(Button::new(action), move |out| {
++            if out.clicked() { picked_ref.set(Some(family)); }
++        })
++    });
++    if let Some(name) = picked.take() {
++        if !disabled.remove(&name) { disabled.insert(name); }
++        changed = true;
++    }
++    if changed {
++        db.set_disabled_families(disabled);
++        ui.ctx().request_repaint();
++    }
++    changed
++}
++
+ /// The Options page.
+ pub fn page(app: &mut WordApp, ui: &mut Ui) {
+--- a/crates/fonts/src/fontdb/tests.rs
++++ b/crates/fonts/src/fontdb/tests.rs
+@@ -1,4 +1,20 @@
+ #[cfg(not(target_arch = "wasm32"))]
+ pub(crate) mod sysfonts;
++
++#[test]
++fn disabled_family_is_substituted_without_deleting_its_faces() {
++    let db = super::FontDb::with_font_dirs(Vec::new());
++    let name = "Source Sans 3";
++    let before = db.face(name, "Regular");
++    assert_eq!(before.family, name);
++    let disabled = std::collections::BTreeSet::from([name.to_string()]);
++    db.set_disabled_families(&disabled);
++    assert!(!db.has_family(name));
++    assert_ne!(db.face(name, "Bold").family, name);
++    assert!(db.document_families().contains(name));
++    assert!(db.fallback_for_run(&['a'], 0, false, false).is_none_or(|f| f.family != name));
++    db.set_disabled_families(&Default::default());
++    assert_eq!(db.face(name, "Regular").id, before.id);
++}
+ 
+ #[test]

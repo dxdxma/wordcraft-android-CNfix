@@ -143,7 +143,7 @@
 +    pub(crate) fn paint_departure(&mut self, ui: &Ui) {
 +        let Some(frame) = &self.departure else { return };
 +        let now = ui.ctx().input(|i| i.time);
-+        let t = ((now - frame.start) / 0.15).clamp(0.0, 1.0) as f32;
++        let t = ((now - frame.start) / 0.18).clamp(0.0, 1.0) as f32;
 +        if t >= 1.0 {
 +            self.departure = None;
 +            return;
@@ -158,7 +158,7 @@
 +                let bounds = ui.clip_rect().intersect(clip.translate(delta));
 +                if !bounds.is_positive() { continue; }
 +                let mut p = painter.with_clip_rect(bounds);
-+                p.set_opacity(if rail { 1.0 - t.powi(4) } else { 1.0 - travel });
++                p.set_opacity((1.0 - t) * (1.0 - t * t));
 +                let mut copy = shape.clone();
 +                copy.translate(delta);
 +                p.add(copy);

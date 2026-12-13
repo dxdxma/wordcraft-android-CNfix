@@ -42,7 +42,7 @@ jobs:
       - name: Apply Android title bar, ribbon and File screen adjustments
         working-directory: src
         run: |
-          git apply ../port/android/interface.patch ../port/android/system-fonts.patch
+          git apply ../port/android/interface.patch ../port/android/system-fonts.patch ../port/android/font-options.patch
           grep -Fq '"/system/fonts"' crates/fonts/src/fontdb/names.rs
           grep -Fq 'WindowEvent::MouseInput' vendor/winit-android/src/platform_impl/android/mod.rs
 

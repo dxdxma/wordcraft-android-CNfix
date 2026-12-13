@@ -213,3 +213,12 @@ edit_android("apps/wordcraft-android/src/lib.rs", anchor, """
             ctx.request_repaint();
         }
 """ + anchor)
+
+# The normal save is throttled. Persist a font toggle before the activity can be dismissed.
+anchor = "        self.word.ui(ui);"
+edit_android("apps/wordcraft-android/src/lib.rs", anchor, """        let fonts_before = wordcraft_fonts::FontDb::global().generation();
+        self.word.ui(ui);
+        if wordcraft_fonts::FontDb::global().generation() != fonts_before {
+            self.last_check = Instant::now().checked_sub(Duration::from_secs(5)).unwrap_or_else(Instant::now);
+            self.save_prefs();
+        }""")
