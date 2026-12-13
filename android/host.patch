@@ -1,0 +1,274 @@
+--- a/apps/wordcraft-android/Cargo.toml
++++ b/apps/wordcraft-android/Cargo.toml
+@@ -12,3 +12,5 @@
+ [dependencies]
++craft = { workspace = true, features = ["ui-app", "dialogs", "window", "platform-clipboard"] }
++wordcraft-geom = { workspace = true }
+ wordcraft-engine = { workspace = true }
+ wordcraft-ui-egui = { workspace = true }
+--- a/apps/wordcraft-android/src/lib.rs
++++ b/apps/wordcraft-android/src/lib.rs
+@@ -11,3 +11,3 @@
+ use std::path::PathBuf;
+-use std::sync::{Arc, Mutex, mpsc};
++use std::sync::{Arc, Mutex};
+ use std::time::{Duration, Instant};
+@@ -20,7 +20,75 @@
+ use wordcraft_engine::Session;
+-use wordcraft_ui_egui::paste_picture::ClipboardPicture;
+-use wordcraft_ui_egui::{FileDialogAnswer, FileDialogRequest, Services, UiState, WordApp};
+-
+-/// The answer channel of a file dialog that is open in Android's own picker.
+-static EXTERNAL: Mutex<Option<mpsc::Sender<FileDialogAnswer>>> = Mutex::new(None);
++use craft::dialogs::service::{FilePanels, FileService};
++use craft::host::{Files, Host, PickKind, Picked, Wake, target::ShellInfo};
++use craft::platform::clipboard::{Clipboard, ClipboardBackend, ClipboardError, ClipboardImage, Flavor, HTML, TEXT};
++use craft::ui::{InstallSpec, shell::embed};
++use craft::window::system::SystemWindows;
++use wordcraft_ui_egui::{Services, WordApp, prefs::Prefs};
++
++struct AndroidClipboard(AndroidApp);
++
++impl ClipboardBackend for AndroidClipboard {
++    fn write(&mut self, flavors: &[Flavor]) -> Result<usize, ClipboardError> {
++        let get = |mime: &str| flavors.iter().find(|f| f.mime == mime)
++            .and_then(|f| std::str::from_utf8(&f.data).ok());
++        let html = get(HTML);
++        let text = get(TEXT);
++        if text.is_none() && html.is_none() {
++            return Ok(0);
++        }
++        if !set_clipboard(&self.0, text.unwrap_or_default(), html) {
++            return Err(ClipboardError::Unavailable);
++        }
++        if html.is_some() && let Ok(mut at) = HTML_COPIED.lock() {
++            *at = Some(Instant::now());
++        }
++        Ok(usize::from(text.is_some()) + usize::from(html.is_some()))
++    }
++
++    fn read(&mut self, mimes: &[&str], limit: u64) -> Result<Option<Flavor>, ClipboardError> {
++        for &mime in mimes {
++            let value = match mime {
++                TEXT => clipboard_text(&self.0),
++                HTML => clipboard_html(&self.0),
++                _ => continue,
++            };
++            if let Some(value) = value {
++                if value.len() as u64 > limit {
++                    return Err(ClipboardError::TooLarge { limit });
++                }
++                return Ok(Some(Flavor::new(mime.to_owned(), value.into_bytes())));
++            }
++        }
++        Ok(None)
++    }
++
++    fn read_image(&mut self, limit: u64) -> Result<Option<ClipboardImage>, ClipboardError> {
++        let Some(path) = read_string(&self.0, "clipboardImagePath").filter(|p| !p.is_empty()) else {
++            return Ok(None);
++        };
++        if std::fs::metadata(&path).is_ok_and(|m| m.len() > limit) {
++            return Err(ClipboardError::TooLarge { limit });
++        }
++        let bytes = std::fs::read(path).map_err(|_| ClipboardError::Unavailable)?;
++        let Ok(image) = wordcraft_geom::picture::decode_memory(&bytes) else { return Ok(None) };
++        if u64::from(image.width()) * u64::from(image.height()) > limit / 4 {
++            return Err(ClipboardError::TooLarge { limit });
++        }
++        let rgba = image.to_rgba8();
++        Ok(Some(ClipboardImage { width: rgba.width(), height: rgba.height(), rgba: rgba.into_raw() }))
++    }
++
++    fn read_files(&mut self, _: usize) -> Result<Option<Vec<PathBuf>>, ClipboardError> {
++        Ok(None)
++    }
++
++    fn has(&mut self, mimes: &[&str]) -> bool {
++        let formats = self.formats();
++        mimes.iter().any(|mime| formats.iter().any(|f| f.as_str() == *mime))
++    }
++
++    fn formats(&mut self) -> Vec<String> {
++        clipboard_formats(&self.0)
++    }
++}
+ 
+@@ -127,3 +195,6 @@
+ struct App {
+-    word: WordApp,
++    word: WordApp,
++    files: Arc<FileService>,
++    panels: FilePanels,
++    picking: bool,
+     android: AndroidApp,
+@@ -503,3 +574,3 @@
+         use egui::{Color32, RichText, Vec2};
+-        let dark = self.word.ui_is_dark();
++        let dark = ui.visuals().dark_mode;
+         let (bg, card, strong, weak, accent) = if dark {
+@@ -662,9 +733,30 @@
+         }
+-        if let Some(answer) = poll_pick(&self.android)
+-            && let Ok(mut waiting) = EXTERNAL.lock()
+-            && let Some(tx) = waiting.take()
+-        {
+-            let _ = tx.send(answer);
+-        }
+-        self.word.logic(ctx);
++        self.word.logic(ctx);
++        if let Some(pending) = self.files.pending_pick() {
++            let request = pending.request;
++            let answer = if self.picking {
++                poll_pick(&self.android)
++            } else if request.kind == PickKind::Folder || request.fallback {
++                None
++            } else {
++                let purpose = if request.kind == PickKind::OpenMany {
++                    format!("multi:{}", request.purpose)
++                } else {
++                    request.purpose
++                };
++                let name = request.file_name.as_deref().unwrap_or_default();
++                self.picking = start_pick(&self.android, request.kind == PickKind::Save, name, &purpose);
++                (!self.picking).then(|| Picked::Unavailable("Android picker unavailable".into()))
++            };
++            if let Some(picked) = answer {
++                self.picking = false;
++                if let Err(error) = self.files.answer_next(picked) {
++                    log::warn!("Android picker: {error}");
++                }
++            }
++            if !self.picking {
++                self.panels.pump_with(self.word.dialog_host_mut(), Some(_frame));
++            }
++        }
++        embed::logic(ctx, || self.word.close_decision());
+         self.save_prefs();
+@@ -768,3 +860,3 @@
+         }
+-        self.word.raw_input_hook(ctx, raw);
++        embed::before_input(ctx, |output| self.word.frame_input(output));
+     }
+@@ -771,3 +863,4 @@
+     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+-        if self.welcome {
++        embed::before_ui(ui.ctx(), _frame);
++        if self.welcome {
+             self.show_welcome(ui);
+@@ -842,3 +935,3 @@
+ /// The picker's answer once it has closed: the path to open or save to, or cancelled.
+-fn poll_pick(app: &AndroidApp) -> Option<FileDialogAnswer> {
++fn poll_pick(app: &AndroidApp) -> Option<Picked> {
+     let answer = with_activity(app, |env, activity| {
+@@ -853,3 +946,5 @@
+     // The paths picked, one per line; nothing at all means the dialog was cancelled.
+-    Some(Ok(answer.strip_prefix("OK\n").map(|paths| paths.split('\n').filter(|p| !p.is_empty()).map(str::to_string).collect()).unwrap_or_default()))
++    let paths: Vec<PathBuf> = answer.strip_prefix("OK\n").unwrap_or_default()
++        .lines().filter(|p| !p.is_empty()).map(PathBuf::from).collect();
++    Some(if paths.is_empty() { Picked::Cancelled } else { Picked::Paths(paths) })
+ }
+@@ -1040,9 +1135,2 @@
+ 
+-/// A picture on Android's clipboard, as the file Java saved it in.
+-fn clipboard_picture(app: &AndroidApp) -> Option<ClipboardPicture> {
+-    let path = read_string(app, "clipboardImagePath").filter(|p| !p.is_empty())?;
+-    let bytes = std::fs::read(path).ok()?;
+-    (!bytes.is_empty()).then_some(ClipboardPicture::Encoded(bytes))
+-}
+-
+ /// What kinds of things are on Android's clipboard (for "nothing to paste" messages).
+@@ -1178,3 +1266,3 @@
+             let region = wordcraft_ui_egui::i18n::system_region();
+-            let doc = wordcraft_engine::blank_document(&region);
++            let doc = wordcraft_engine::doc::Document::new();
+             let mut session = Session::new(doc);
+@@ -1181,42 +1269,5 @@
+             session.system_region = region;
+-            // Android's own picker; if it can't be shown, answer with an error and the app uses its own browser.
+-            let ctx = cc.egui_ctx.clone();
+-            let picker = android.clone();
+-            let file_dialog: Box<dyn Fn(FileDialogRequest) -> mpsc::Receiver<FileDialogAnswer>> = Box::new(move |request| {
+-                let (answer, rx) = mpsc::channel();
+-                let (save, name, purpose) = match &request {
+-                    FileDialogRequest::Open { purpose } => (false, String::new(), purpose.clone()),
+-                    // Several files: the Java side sees the "multi:" prefix and lets the user pick more than one.
+-                    FileDialogRequest::OpenMany { purpose } => (false, String::new(), format!("multi:{purpose}")),
+-                    FileDialogRequest::Save { name, .. } => (true, name.clone(), String::new()),
+-                };
+-                let shown = start_pick(&picker, save, &name, &purpose);
+-                match (shown, EXTERNAL.lock()) {
+-                    (true, Ok(mut waiting)) => *waiting = Some(answer),
+-                    _ => {
+-                        let _ = answer.send(Err("no system file dialog on Android".to_string()));
+-                    }
+-                }
+-                ctx.request_repaint();
+-                rx
+-            });
+-            let (reader, html_reader, writer) = (android.clone(), android.clone(), android.clone());
+-            let (picture_reader, formats_reader) = (android.clone(), android.clone());
+-            let services = Services {
+-                file_dialog: Some(file_dialog),
+-                // Paste from the ribbon and the context menu reads Android's clipboard.
+-                clipboard_text: Some(Box::new(move || clipboard_text(&reader))),
+-                clipboard_html: Some(Box::new(move || clipboard_html(&html_reader))),
+-                clipboard_picture: Some(Box::new(move || clipboard_picture(&picture_reader))),
+-                clipboard_formats: Some(Box::new(move || clipboard_formats(&formats_reader))),
+-                // (RTF, and for a copied equation its MathML: Android has no place for either, so neither is kept)
+-                set_clipboard_rich: Some(Box::new(move |text: &str, html: &str, _rtf: &str, _mathml: &str| {
+-                    if let Ok(mut at) = HTML_COPIED.lock() {
+-                        *at = Some(Instant::now());
+-                    }
+-                    set_clipboard(&writer, text, Some(html))
+-                })),
+-                ..Default::default()
+-            };
+-            let mut word = WordApp::new(session, services);
++            let ctx = cc.egui_ctx.clone();
++            let (files, panels) = FileService::new(Wake::new(move || ctx.request_repaint()));
++            let files = Arc::new(files);
+             // Interface settings and recent documents saved by an earlier run.
+@@ -1224,14 +1275,22 @@
+             let prefs_ok = prefs_path.is_some();
+-            if let Some(path) = &prefs_path
+-                && let Ok(bytes) = std::fs::read(path)
+-            {
+-                match UiState::from_json(&bytes) {
+-                    Some(ui) => word.apply_prefs(ui),
+-                    None => {
+-                        // Keep the unreadable file aside and start fresh, so settings are remembered from now on.
+-                        log::warn!("settings in {} could not be read; they were set aside", path.display());
+-                        let _ = std::fs::rename(path, path.with_extension("json.bad"));
+-                    }
+-                }
+-            }
++            let prefs = prefs_path.as_ref().and_then(|path| {
++                let bytes = std::fs::read(path).ok()?;
++                serde_json::from_slice::<Prefs>(&bytes).map_err(|error| {
++                    log::warn!("Unreadable settings: {error}");
++                    let _ = std::fs::rename(path, path.with_extension("json.bad"));
++                }).ok()
++            }).unwrap_or_default();
++            let lang = wordcraft_ui_egui::i18n::Lang::from_pref(&prefs.language);
++            let host = Host::builder(wordcraft_ui_egui::APP)
++                .i18n(wordcraft_ui_egui::i18n::catalogs())
++                .files(files.clone())
++                .lang(lang.craft_lang())
++                .build();
++            let spec = InstallSpec::new(ShellInfo::current(), Arc::new(SystemWindows))
++                .app_id("ai.storyteller.wordcraft")
++                .clipboard(Clipboard::new(AndroidClipboard(android.clone())));
++            embed::install(&cc.egui_ctx, spec, &wordcraft_ui_egui::ui_fonts(lang))
++                .map_err(|error| format!("Cannot install WordCraft runtime: {error}"))?;
++            let mut word = WordApp::new(session, Services::default()).with_host(Arc::new(host));
++            word.apply_prefs(prefs);
+             // Autosaved copies of unsaved documents, offered again after a crash or a swiped-away app.
+@@ -1256,3 +1315,6 @@
+                 android,
+-                prefs_path,
++                files,
++                panels,
++                picking: false,
++                prefs_path,
+                 saved: Vec::new(),
