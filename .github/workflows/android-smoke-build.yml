@@ -58,6 +58,7 @@ jobs:
           workspaces: src
           key: android-arm64
           cache-on-failure: true
+          cache-workspace-crates: true
 
       - name: Install Android SDK parts
         run: |
