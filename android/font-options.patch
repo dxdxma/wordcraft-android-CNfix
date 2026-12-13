@@ -184,13 +184,19 @@
 +        vec![general, display, proofing, save, language, fonts, accessibility, advanced, agents]
      }
  
-@@ -784,4 +785,5 @@
+@@ -784,4 +785,11 @@
  
      fn custom_page(&mut self, ui: &mut Ui, page: &str) -> bool {
-+        if page == "fonts" { return document_fonts(self.app, ui); }
++        if page == "fonts" {
++            let mut changed = false;
++            Stack::new().pad(craft::ui::contract::Pad::Regular).fill_width().show(ui, |ui, _| {
++                changed |= document_fonts(self.app, ui);
++            });
++            return changed;
++        }
          if page != "agents" {
              return false;
-@@ -801,4 +803,9 @@
+@@ -801,4 +809,9 @@
  
      fn reset_page(&mut self, page: &str) {
 +        if page == "fonts" {
@@ -200,14 +206,14 @@
 +        }
          for (key, value) in self.defaults(page) {
              self.set(key, value);
-@@ -1140,4 +1147,97 @@
+@@ -1140,4 +1153,112 @@
  }
  
 +#[derive(Clone, Default)]
 +struct FontSearch {
 +    query: String,
 +    disabled_only: bool,
-+    imported_only: bool,
++    show_system: bool,
 +}
 +
 +fn document_fonts(app: &mut WordApp, ui: &mut Ui) -> bool {
@@ -224,10 +230,25 @@
 +    families.remove("");
 +    let mut filter = FontSearch::default();
 +    let mut changed = false;
++    let status = ui.ctx().data(|d| d.get_temp::<String>(egui::Id::new("android.font_status"))).unwrap_or_default();
++    let progress = status.strip_prefix('P');
++    Row::new().gap(craft::ui::contract::Gap::Item).show(ui, |ui, _| {
++        if Button::new(if zh { "导入字体或字体包…" } else { "Import font or ZIP…" })
++            .enabled(progress.is_none()).show(ui).clicked() {
++            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("android.pick_font_bundle"), true));
++            ui.ctx().request_repaint();
++        }
++        if let Some(message) = progress {
++            Text::new(message.to_string()).role(TypeRole::Caption).show(ui);
++        }
++    });
++    if let Some(message) = status.strip_prefix('B') {
++        Notice::new(Tone::Info, message.to_string()).layout(NoticeLayout::Inline).show(ui);
++    }
 +    Text::new(if zh { "禁用后，现有文档也会用替代字体显示，换行和页数可能变化。重新启用即可恢复。" }
 +        else { "Disabled fonts are substituted in existing documents. Line and page breaks may change." })
 +        .role(TypeRole::Caption).show(ui);
-+    Row::new().show(ui, |ui, cx| {
++    Row::new().gap(craft::ui::contract::Gap::Item).show(ui, |ui, cx| {
 +        let search = &mut *cx.keep::<FontSearch>();
 +        let label = if zh { "搜索字体" } else { "Search fonts" };
 +        TextField::new(label, Bind::bound(&mut search.query)).limit(160).placeholder(label).show(ui);
@@ -236,22 +257,22 @@
 +        }
 +        filter = search.clone();
 +    });
-+    Row::new().show(ui, |ui, cx| {
++    let count = disabled.len();
++    let caption = if zh { format!("已导入 {} 个字体族，共禁用 {count} 个", imported.len()) }
++        else { format!("{} imported families, {count} disabled", imported.len()) };
++    Text::new(caption).role(TypeRole::Caption).show(ui);
++    Row::new().gap(craft::ui::contract::Gap::Section).show(ui, |ui, cx| {
 +        let state = &mut *cx.keep::<FontSearch>();
-+        let count = disabled.len();
-+        let caption = if zh { format!("共 {} 个字体族，已禁用 {count} 个", families.len()) }
-+            else { format!("{} families, {count} disabled", families.len()) };
-+        Text::new(caption).role(TypeRole::Caption).show(ui);
 +        if craft::ui::choice::Switch::new(Bind::given(state.disabled_only))
 +            .label(if zh { "仅禁用" } else { "Disabled only" }).show(ui).response.clicked() {
 +            state.disabled_only = !state.disabled_only;
 +        }
-+        if craft::ui::choice::Switch::new(Bind::given(state.imported_only))
-+            .label(if zh { "仅导入" } else { "Imported only" }).show(ui).response.clicked() {
-+            state.imported_only = !state.imported_only;
++        if craft::ui::choice::Switch::new(Bind::given(state.show_system))
++            .label(if zh { "显示系统字体" } else { "Show system fonts" }).show(ui).response.clicked() {
++            state.show_system = !state.show_system;
 +        }
 +        filter.disabled_only = state.disabled_only;
-+        filter.imported_only = state.imported_only;
++        filter.show_system = state.show_system;
 +        if Button::new(if zh { "全部启用" } else { "Enable all" }).enabled(count > 0).show(ui).clicked() {
 +            disabled.clear();
 +            changed = true;
@@ -259,7 +280,7 @@
 +    });
 +    let query = filter.query.trim().to_lowercase();
 +    let rows: Vec<_> = families.into_iter().filter(|family| {
-+        (!filter.disabled_only || disabled.contains(family)) && (!filter.imported_only || imported.contains(family))
++        (!filter.disabled_only || disabled.contains(family)) && (filter.show_system || imported.contains(family))
 +            && (query.is_empty() || family.to_lowercase().contains(&query)
 +                || names.get(family).is_some_and(|n| n.to_lowercase().contains(&query)))
 +    }).collect();

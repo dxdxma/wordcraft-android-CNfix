@@ -222,3 +222,146 @@ edit_android("apps/wordcraft-android/src/lib.rs", anchor, """        let fonts_b
             self.last_check = Instant::now().checked_sub(Duration::from_secs(5)).unwrap_or_else(Instant::now);
             self.save_prefs();
         }""")
+
+# Finger swipes over the Android canvas arrive as point-based wheel events.
+# Keep notch scrolling and previously saved choices independent.
+scroll = ui_src + "scroll.rs"
+edit_android(scroll, "pub enum ScrollSpeed {", """pub enum ScrollSpeed {
+    /// One quarter of the normal point-based speed.
+    SuperSlow,""")
+anchor = "    pub const ALL: [Self; 3] = [Self::Slow, Self::Normal, Self::Fast];"
+edit_android(scroll, anchor, anchor + """
+    pub const TOUCH: [Self; 4] = [Self::SuperSlow, Self::Slow, Self::Normal, Self::Fast];
+
+    pub const fn touch_default() -> Self { Self::SuperSlow }""")
+edit_android(scroll, '            Self::Slow => "slow",', '''            Self::SuperSlow => "super_slow",
+            Self::Slow => "slow",''')
+edit_android(scroll, '            "slow" => Some(Self::Slow),', '''            "super_slow" | "super slow" => Some(Self::SuperSlow),
+            "slow" => Some(Self::Slow),''')
+edit_android(scroll, '            Self::Slow => "Slow",', '''            Self::SuperSlow => "Super Slow",
+            Self::Slow => "Slow",''')
+edit_android(scroll, "            Self::Slow => 0.5,", """            Self::SuperSlow => 0.25,
+            Self::Slow => 0.5,""")
+edit_android(ui_src + "prefs.rs", 'default, alias = "touchpadScrollSpeed"',
+             'default = "ScrollSpeed::touch_default", alias = "touchpadScrollSpeed"')
+edit_android(ui_src + "prefs.rs", "touchpad_scroll_speed: ScrollSpeed::default(),",
+             "touchpad_scroll_speed: ScrollSpeed::touch_default(),")
+edit_android(ui_src + "options.rs",
+             "app.ui.touchpad_scroll_speed.code(), entries(ScrollSpeed::ALL.iter().map(|s| (s.code(), tl!(s.label()))))",
+             """app.ui.touchpad_scroll_speed.code(), entries(ScrollSpeed::TOUCH.iter().map(|s| {
+                    let label = match s {
+                        ScrollSpeed::SuperSlow => match crate::i18n::current().code() {
+                            "zh-hans" | "zh-hant" => "超慢 (1×)",
+                            _ => "Super Slow (1×)",
+                        },
+                        _ => tl!(s.label()),
+                    };
+                    (s.code(), label)
+                }))""")
+edit_android(ui_src + "app/commands.rs", "Some(s) => self.ui.scroll_speed = s,",
+             "Some(crate::scroll::ScrollSpeed::SuperSlow) => return Some(Err(format!(\"unknown scroll speed {v:?}; use slow, normal or fast\"))),\n                        Some(s) => self.ui.scroll_speed = s,")
+edit_android(ui_src + "app/commands.rs", "unknown touchpad scroll speed {v:?}; use slow, normal or fast",
+             "unknown touchpad scroll speed {v:?}; use super_slow, slow, normal or fast")
+edit_android(ui_src + "app/commands.rs", "`slow`, `normal` (the default) or `fast`: touchpad scroll speed on Wayland",
+             "`super_slow` (the default), `slow`, `normal` or `fast`: Android touch scrolling")
+
+# File sidebar motion follows the global animation policy when enabled.
+for file, anchor, extra in [
+    ("prefs.rs", "    pub caret_animation: bool,", "    pub sidebar_animation: bool,"),
+    ("prefs.rs", "            caret_animation: true,", "            sidebar_animation: true,"),
+    ("window_ui.rs", "            caret_animation: _,", "            sidebar_animation: _,"),
+    ("options.rs", '                ("advanced.caretAnimation", Bool(ui.caret_animation)),',
+     '                ("advanced.sidebarAnimation", Bool(ui.sidebar_animation)),'),
+    ("options.rs", '            ("advanced.caretAnimation", Bool(v)) => self.run("ui.caretAnimation", json!({"value": v})),',
+     '            ("advanced.sidebarAnimation", Bool(v)) => self.run("ui.sidebarAnimation", json!({"value": v})),'),
+    ("app/commands.rs", '            | "ui.caretAnimation"', '            | "ui.sidebarAnimation"'),
+]:
+    edit_android(ui_src + file, anchor, anchor + "\n" + extra)
+anchor = 'vec![b("advanced.caretAnimation",'
+edit_android(ui_src + "options.rs", anchor, """vec![b("advanced.sidebarAnimation", match crate::i18n::current().code() {
+                    "zh-hans" => "文件侧边栏动画",
+                    "zh-hant" => "檔案側邊欄動畫",
+                    _ => "Animate the File sidebar",
+                }, app.ui.sidebar_animation), b("advanced.caretAnimation",""")
+anchor = '            "ui.caretAnimation" => {'
+edit_android(ui_src + "app/commands.rs", anchor, """            "ui.sidebarAnimation" => {
+                match p.get("value") {
+                    None => {}
+                    Some(Value::Bool(on)) => self.ui.sidebar_animation = *on,
+                    Some(_) => return Some(Err("expected a boolean".into())),
+                }
+                json!({"sidebarAnimation": self.ui.sidebar_animation})
+            }
+""" + anchor)
+
+# Scan with the same face checks as install_font, without registering fonts in the live document.
+user = "crates/fonts/src/fontdb/user.rs"
+code = Path(user).read_text(encoding="utf-8")
+start = code.index("        if FileRef::new(&sfnt).is_err()", code.index("    fn add_user_faces("))
+end = code.index("        let families = |faces:", start)
+validation = code[start:end]
+edit_android(user, validation, "        let (file, _, new) = Self::validated_faces(name, sfnt)?;\n")
+anchor = "    /// Check the faces in " + chr(96) + "sfnt" + chr(96) + " and add the new ones, recording them as a user font."
+edit_android(user, anchor, """    fn validated_faces(name: &str, sfnt: Vec<u8>)
+        -> Result<(String, Arc<Vec<u8>>, Vec<Arc<super::FontFace>>), UserFontError> {
+""" + validation + """        Ok((file, data, new))
+    }
+
+    pub fn inspect_android_font(&self, name: &str, sfnt: Vec<u8>)
+        -> Result<(String, Vec<(String, String)>, Arc<Vec<u8>>), UserFontError> {
+        let (file, data, new) = Self::validated_faces(name, sfnt)?;
+        let current = self.read_faces();
+        let faces = new.iter().filter(|f| !current.iter().any(|g|
+            g.family.eq_ignore_ascii_case(&f.family) && g.style.eq_ignore_ascii_case(&f.style)))
+            .map(|f| (f.family.clone(), f.style.clone())).collect();
+        Ok((file, faces, data))
+    }
+
+""" + anchor)
+
+host = "apps/wordcraft-android/src/lib.rs"
+Path(host).with_name("font_batch.rs").write_bytes(Path(__file__).with_name("font_batch.rs").read_bytes())
+edit_android("apps/wordcraft-android/Cargo.toml", "[dependencies]", "[dependencies]\nzip = { workspace = true }")
+edit_android(host, "use android_activity::AndroidApp;", "mod font_batch;\nuse android_activity::AndroidApp;")
+anchor = '        let fonts_dir = dir.join("fonts");'
+edit_android(host, anchor, anchor + "\n        font_batch::activate(&fonts_dir);")
+anchor = "        self.word.logic(ctx);"
+edit_android(host, anchor, """        let pick = egui::Id::new("android.pick_font_bundle");
+        if ctx.data_mut(|d| d.remove_temp::<bool>(pick)).unwrap_or(false) {
+            let _ = with_activity(&self.android, |env, activity| {
+                env.call_method(activity, "pickFontBundle", "()V", &[])?;
+                Ok(())
+            });
+        }
+        if let Some(path) = read_string(&self.android, "pollFontBundle").filter(|p| !p.is_empty()) {
+            font_batch::start(self.android.clone(), path);
+        }
+        if let Some(status) = read_string(&self.android, "fontStatus") {
+            if status.starts_with('P') { ctx.request_repaint_after(Duration::from_millis(100)); }
+            ctx.data_mut(|d| d.insert_temp(egui::Id::new("android.font_status"), status));
+        }
+""" + anchor)
+anchor = "        super.onActivityResult(request, result, data);"
+edit_android(java, anchor, anchor + """
+        if (request == FONT_PICK) {
+            if (result == RESULT_OK && data != null && data.getData() != null) readFontBundle(data.getData());
+            return;
+        }""")
+anchor = "    public String pollFontImport() {"
+edit_android(java, anchor, Path(__file__).with_name("font_batch.java.inc").read_text(encoding="utf-8") + anchor)
+
+# Once the IME has opened, respect the user's explicit dismissal.
+content = java.read_text(encoding="utf-8")
+start = content.rindex("    /**", 0, content.index("    private void keepKeyboardUp()"))
+end = content.index("    private void tryShowKeyboard(", start)
+edit_android(java, content[start:end], "    private int keyboardRequest;\n\n")
+edit_android(java, "private void tryShowKeyboard(final int attemptsLeft) {",
+             "private void tryShowKeyboard(final int request, final int attemptsLeft) {")
+edit_android(java, "        if (!wantKeyboard || ime == null) return;",
+             "        if (request != keyboardRequest || !wantKeyboard || ime == null || (Build.VERSION.SDK_INT >= 30 && keyboardVisible())) return;")
+edit_android(java, "if (!shown && attemptsLeft > 0)", "if (!shown && attemptsLeft > 0 && !keyboardVisible())")
+edit_android(java, "tryShowKeyboard(attemptsLeft - 1);", "tryShowKeyboard(request, attemptsLeft - 1);")
+edit_android(java, "                wantKeyboard = show;", """                final int request = ++keyboardRequest;
+                wantKeyboard = show;""")
+edit_android(java, """                    ime.post(new Runnable() { @Override public void run() { tryShowKeyboard(8); } });
+                    keepKeyboardUp();""", """                    ime.post(new Runnable() { @Override public void run() { tryShowKeyboard(request, 2); } });""")

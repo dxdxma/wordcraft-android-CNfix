@@ -53,3 +53,35 @@
 +    }
      if filters.favorites {
          rows.retain(|r| r.starred);
+--- a/crates/ui-patterns/src/patterns/panels/palette.rs
++++ b/crates/ui-patterns/src/patterns/panels/palette.rs
+@@ -385,13 +385,20 @@
+             // pass, and the field takes the key focus in it.
+             // The closed face is the search field's own look at its own size, so what sits beside it does not shift on open.
+-            let closed_face = !is_open
+-                && clicked(
+-                    &TextField::search(label.clone(), Bind::given(String::new()))
+-                        .look(look)
+-                        .placeholder(face_hint.clone())
+-                        .id(field_id)
+-                        .show(ui)
+-                        .response,
+-                );
++            let closed_face = !is_open && {
++                let face = TextField::search(label.clone(), Bind::given(String::new()))
++                    .look(look)
++                    .placeholder(face_hint.clone())
++                    .id(field_id)
++                    .show(ui)
++                    .response;
++                // The inner text editor can consume the click before the outer field sees it.
++                let tap = ctx.input(|i| {
++                    (i.pointer.button_released(egui::PointerButton::Primary) && i.pointer.any_click())
++                        .then(|| i.pointer.interact_pos()).flatten()
++                });
++                clicked(&face) || tap.is_some_and(|at| {
++                    face.rect.intersect(ui.clip_rect()).contains(at) && ctx.layer_id_at(at) == Some(ui.layer_id())
++                })
++            };
+             if closed_face {
+                 let name: Arc<str> = Arc::from(label.as_str());

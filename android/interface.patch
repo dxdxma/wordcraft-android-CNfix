@@ -58,7 +58,7 @@
 +    #[cfg(target_os = "android")]
 +    let (rail, content) = {
 +        let now = ctx.input(|i| i.time);
-+        let t = if app.animations_on() && app.system_animations() {
++        let t = if app.ui.sidebar_animation && app.animations_on() && app.system_animations() {
 +            let start = *app.backstage_state.opened_at.get_or_insert(now);
 +            ((now - start) / 0.20).clamp(0.0, 1.0) as f32
 +        } else {
@@ -74,7 +74,7 @@
      let show_discord = app.ui.show_discord;
      // The row starts at the reading start, so the side menu is at the right in a mirrored interface.
 +    #[cfg(target_os = "android")]
-+    let capture = !app.ui.backstage && !ui.is_sizing_pass() && app.animations_on() && app.system_animations();
++    let capture = !app.ui.backstage && !ui.is_sizing_pass() && app.ui.sidebar_animation && app.animations_on() && app.system_animations();
 +    #[cfg(target_os = "android")]
 +    let first = if capture { paint_count(ui) } else { 0 };
 +    #[cfg(target_os = "android")]
@@ -102,18 +102,32 @@
 +        }
          let print = current == "print";
          // Stacked rows' spacing between a page's controls, as production's (Browse… over Browse in WordCraft…).
-@@ -209,4 +251,18 @@
+@@ -209,4 +251,32 @@
          });
      });
 +    // Capture only the Back command frame. The editor resumes on the very next frame.
 +    #[cfg(target_os = "android")]
 +    if capture {
 +        let layer = ui.layer_id();
-+        let shapes = ctx.graphics(|g| g.get(layer).map(|list| list.all_entries().skip(first)
-+            .map(|item| (item.clip_rect, item.shape.clone())).collect::<Vec<_>>()).unwrap_or_default());
++        let rail_end = split.get();
++        let (shapes, panel) = ctx.graphics(|g| {
++            let mut shapes = Vec::new();
++            let mut panel = None;
++            let mut area = 0.0;
++            if let Some(list) = g.get(layer) {
++                for (index, item) in list.all_entries().enumerate().skip(first) {
++                    if index < rail_end {
++                        collect_rail(&item.shape, item.clip_rect, &mut shapes, &mut panel, &mut area);
++                    } else {
++                        shapes.push((item.clip_rect, item.shape.clone()));
++                    }
++                }
++            }
++            (shapes, panel)
++        });
 +        if !shapes.is_empty() {
 +            app.backstage_state.departure = Some(Departure {
-+                start: ctx.input(|i| i.time), shapes, rail_count: split.get().saturating_sub(first),
++                start: ctx.input(|i| i.time), shapes, panel,
 +                direction: if ui.layout().prefer_right_to_left() { 1.0 } else { -1.0 },
 +            });
 +            ctx.request_repaint();
@@ -121,15 +135,44 @@
 +    }
      if let Some(id) = choice.page.take() {
          go_to_page(app, id);
-@@ -220,4 +276,48 @@
+@@ -220,4 +290,80 @@
  }
  
 +#[cfg(target_os = "android")]
 +pub(crate) struct Departure {
 +    start: f64,
-+    rail_count: usize,
++    panel: Option<usize>,
 +    direction: f32,
 +    shapes: Vec<(egui::Rect, egui::Shape)>,
++}
++
++#[cfg(target_os = "android")]
++fn collect_rail(
++    shape: &egui::Shape, clip: egui::Rect, shapes: &mut Vec<(egui::Rect, egui::Shape)>,
++    panel: &mut Option<usize>, area: &mut f32,
++) {
++    // A cached sidebar can be one paint chunk. Separate its full-height solid
++    // background from labels, icons and selected rows, without hardcoding a theme.
++    match shape {
++        egui::Shape::Vec(children) => {
++            for child in children { collect_rail(child, clip, shapes, panel, area); }
++        }
++        egui::Shape::PaintChunk(chunk) => {
++            for child in chunk.iter() {
++                collect_rail(&child.shape, clip.intersect(child.clip_rect), shapes, panel, area);
++            }
++        }
++        _ => {
++            if let egui::Shape::Rect(r) = shape
++                && r.blur_width == 0.0 && r.fill.a() > 0 && r.rect.height() > 80.0
++                && r.rect.area() > *area
++            {
++                *area = r.rect.area();
++                *panel = Some(shapes.len());
++            }
++            shapes.push((clip, shape.clone()));
++        }
++    }
 +}
 +
 +#[cfg(target_os = "android")]
@@ -153,15 +196,18 @@
 +            let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("file-departure")));
 +            let travel = 1.0 - (1.0 - t).powi(2);
 +            for (index, (clip, shape)) in frame.shapes.iter().enumerate() {
-+                let rail = index < frame.rail_count;
-+                let delta = egui::vec2(frame.direction * travel * if rail { 220.0 } else { 28.0 }, 0.0);
-+                let bounds = ui.clip_rect().intersect(clip.translate(delta));
++                let bounds = ui.clip_rect().intersect(*clip);
 +                if !bounds.is_positive() { continue; }
 +                let mut p = painter.with_clip_rect(bounds);
-+                p.set_opacity((1.0 - t) * (1.0 - t * t));
-+                let mut copy = shape.clone();
-+                copy.translate(delta);
-+                p.add(copy);
++                if frame.panel == Some(index) && let egui::Shape::Rect(r) = shape {
++                    let mut background = shape.clone();
++                    background.translate(egui::vec2(frame.direction * travel * r.rect.width(), 0.0));
++                    p.add(background);
++                } else {
++                    // Fade in place. No positional change to any foreground control.
++                    p.set_opacity((1.0 - t) * (1.0 - t * t));
++                    p.add(shape.clone());
++                }
 +            }
 +        }
 +        ui.ctx().request_repaint();
