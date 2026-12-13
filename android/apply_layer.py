@@ -78,41 +78,6 @@ edit_android(ui_src + "app/fonts.rs", "        self.font_generation = generation
 title = ui_src + "chrome/title_bar.rs"
 anchor = "    let initials: String = app.session.user_initials()"
 edit_android(title, anchor, '    #[cfg(target_os = "android")]\n    ui.add_space(12.0);\n' + anchor)
-anchor = "    rects.push(out.response.rect);\n    super::union(rects)\n}"
-edit_android(title, anchor, """    rects.push(out.response.rect);
-    #[cfg(target_os = "android")]
-    {
-        ui.add_space(6.0);
-        let exit = ui.add_sized([32.0, 32.0], egui::Button::new(egui::RichText::new("×").size(22.0)).frame(false))
-            .on_hover_text("退出 WordCraft");
-        rects.push(exit.rect);
-        if exit.clicked() {
-            let _ = app.run("ui.quit", json!({}));
-        }
-    }
-    super::union(rects)
-}""")
-# ui.quit checks all open documents. Only an approved quit can finish the task.
-host = "apps/wordcraft-android/src/lib.rs"
-anchor = "        self.word.logic(ctx);"
-edit_android(host, anchor, anchor + """
-        if self.word.quit_requested && self.word.close_requested() {
-            let due = Instant::now().checked_sub(Duration::from_secs(10)).unwrap_or_else(Instant::now);
-            self.last_check = due;
-            self.recents_checked = due;
-            self.save_prefs();
-            self.sync_recents();
-            let posted = with_activity(&self.android, |env, activity| {
-                env.call_method(activity, "finishApprovedQuit", "()V", &[])?;
-                Ok(())
-            });
-            if posted.is_some() {
-                return;
-            }
-            self.word.quit_requested = false;
-            log::error!("Failed to post Android quit");
-        }""")
-
 android = Path("packaging/android")
 provider = android / "java/ai/storyteller/wordcraft/CraftFonts.java"
 provider.write_bytes(Path(__file__).with_name("CraftFonts.java").read_bytes())
@@ -126,55 +91,8 @@ edit_android(manifest, "</application>", """    <provider android:name="ai.story
             android:exported="true" android:grantUriPermissions="false" />
     </application>""")
 
-# Keep the font provider independent of the single-use native event loop.
 activity = "ai.storyteller.wordcraft.WordCraftActivity"
-anchor = f'<activity android:name="{activity}"'
-edit_android(manifest, anchor, anchor + ' android:process=":editor"')
 java = provider.with_name("WordCraftActivity.java")
-edit_android(java, "        super.onCreate(state);", """        synchronized (editorLock) { activeEditor = editorToken; }
-        super.onCreate(state);""")
-anchor = "public class WordCraftActivity extends NativeActivity {"
-edit_android(java, anchor, anchor + """
-    private boolean approvedQuit;
-    private static final Object editorLock = new Object();
-    private static Object activeEditor;
-    private final Object editorToken = new Object();
-
-    private void retireEditor() {
-        synchronized (editorLock) {
-            if (activeEditor == editorToken) {
-                android.os.Process.killProcess(android.os.Process.myPid());
-            }
-        }
-    }
-
-    public void finishApprovedQuit() {
-        runOnUiThread(() -> {
-            if (approvedQuit || isFinishing() || isDestroyed()) return;
-            approvedQuit = true;
-            finishAndRemoveTask();
-            if (!isFinishing()) {
-                approvedQuit = false;
-                return;
-            }
-            // NativeActivity can block its UI thread waiting for the render loop
-            // during pause, stop or destroy. Do not schedule this on that thread.
-            Thread cleanup = new Thread(() -> {
-                android.os.SystemClock.sleep(750);
-                retireEditor();
-            }, "WordCraft-quit");
-            cleanup.setDaemon(true);
-            cleanup.start();
-        });
-    }
-
-    @Override public void onDestroy() {
-        boolean endEditor = approvedQuit && isFinishing() && !isChangingConfigurations();
-        super.onDestroy();
-        if (endEditor) retireEditor();
-    }
-""")
-
 # Huawei freeform windows need the system caption while the editor has focus.
 anchor = f'<activity android:name="{activity}"'
 edit_android(manifest, anchor, anchor + ' android:resizeableActivity="true"')
@@ -199,3 +117,99 @@ edit_android(java, """        if (focused) {
             decor.requestApplyInsets();
         } else {
             getWindow().getDecorView().setSystemUiVisibility(""")
+
+# Use a separate queue: opening a font must never replace the active document.
+font_types = ["font/ttf", "font/otf", "application/x-font-ttf", "application/x-font-otf",
+              "application/x-font-truetype", "application/x-font-opentype", "application/vnd.ms-opentype"]
+data = "\n".join(f'                <data android:mimeType="{kind}" />' for kind in font_types)
+edit_android(manifest, "</activity>", """    <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+""" + data + """
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:host="*" android:mimeType="application/octet-stream" />
+                <data android:pathPattern=".*\\\\.ttf" />
+                <data android:pathPattern=".*\\\\.otf" />
+            </intent-filter>
+        </activity>""")
+
+anchor = "    private void handleIntent(Intent intent) {"
+edit_android(java, anchor, """    private final java.util.Queue<String> fontsToInstall = new java.util.concurrent.ConcurrentLinkedQueue<>();
+
+    public String pollFontImport() {
+        String path = fontsToInstall.poll();
+        return path == null ? "" : path;
+    }
+
+    public void fontNotice(String message) {
+        runOnUiThread(() -> android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show());
+    }
+
+    private void stageFont(Uri uri, String ext) {
+        new Thread(() -> {
+            File tmp = null;
+            try {
+                tmp = File.createTempFile("import-", ext, getCacheDir());
+                try (InputStream in = getContentResolver().openInputStream(uri);
+                     FileOutputStream out = new FileOutputStream(tmp)) {
+                    if (in == null) throw new java.io.IOException();
+                    byte[] buf = new byte[65536];
+                    int count, total = 0;
+                    while ((count = in.read(buf)) > 0) {
+                        total += count;
+                        if (total > (50 << 20)) throw new java.io.IOException();
+                        out.write(buf, 0, count);
+                    }
+                }
+                fontsToInstall.add(tmp.getAbsolutePath());
+            } catch (Exception failure) {
+                if (tmp != null) tmp.delete();
+                fontNotice("无法读取字体，请检查文件权限和大小（上限 50 MB）");
+            }
+        }, "WordCraft-font").start();
+    }
+
+""" + anchor)
+anchor = "        intent.setData(null);"
+edit_android(java, anchor, """        String mime = intent.getType();
+        intent.setData(null);
+        if ("content".equals(uri.getScheme())) {
+            String name;
+            try { name = displayName(uri, ""); } catch (RuntimeException ignored) { name = ""; }
+            if (name.isEmpty() && uri.getLastPathSegment() != null) name = uri.getLastPathSegment();
+            String lower = name.toLowerCase(java.util.Locale.ROOT);
+            if (lower.endsWith(".ttf") || lower.endsWith(".otf")
+                    || java.util.Arrays.asList(""" + ", ".join(f'"{kind}"' for kind in font_types) + """).contains(mime)) {
+                String ext = lower.endsWith(".otf") || (mime != null && (mime.contains("otf") || mime.contains("opentype"))) ? ".otf" : ".ttf";
+                new android.app.AlertDialog.Builder(this).setTitle("导入字体到 WordCraft？")
+                    .setMessage(name).setNegativeButton("取消", null)
+                    .setPositiveButton("导入", (dialog, which) -> stageFont(uri, ext)).show();
+                return;
+            }
+        }""")
+
+anchor = "        self.word.logic(ctx);"
+edit_android("apps/wordcraft-android/src/lib.rs", anchor, """
+        if let Some(path) = read_string(&self.android, "pollFontImport").filter(|p| !p.is_empty()) {
+            let result = self.word.run("font.add", serde_json::json!({"path": &path}));
+            let _ = std::fs::remove_file(&path);
+            let message = match result {
+                Ok(value) => {
+                    let family = value["families"][0].as_str().unwrap_or("");
+                    if value.get("warning").is_some() { format!("仅本次可用：{family}") }
+                    else { format!("已导入字体：{family}") }
+                }
+                Err(error) => format!("字体未导入：{error}"),
+            };
+            let _ = with_activity(&self.android, |env, activity| {
+                let text = env.new_string(message)?;
+                env.call_method(activity, "fontNotice", "(Ljava/lang/String;)V", &[JValue::from(&text)])?;
+                Ok(())
+            });
+            ctx.request_repaint();
+        }
+""" + anchor)
