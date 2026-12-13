@@ -1,0 +1,57 @@
+"""Adapt the pinned Android layer to the WordCraft workspace's own winit revision."""
+from pathlib import Path
+import sys
+import runpy
+
+layer = Path(sys.argv[1]).resolve()
+driver = layer / "apply_layer.py"
+vendor = layer / "overlay/vendor/winit/src/platform_impl/android"
+patch = layer / "winit-patch"
+patch.mkdir(exist_ok=True)
+(patch / "input_state.rs").write_bytes((vendor / "input_state.rs").read_bytes())
+
+# Reuse only the mouse adapter from CraftWord. Retain the upstream keyboard and IME code.
+adapter = (vendor / "mod.rs").read_text()
+start = adapter.index("                let pointer = motion_event.pointers().next();")
+end = adapter.index("                let phase = match motion_event.action()", start)
+mouse = adapter[start:end]
+if not all(x in mouse for x in ("ToolType::Mouse", "MouseInput", "MouseWheel", "return input_status")):
+    raise RuntimeError("Review the Android mouse adapter")
+
+def insert_once(text, anchor, addition):
+    if text.count(anchor) != 1:
+        raise RuntimeError(f"Review the winit patch anchor: {anchor}")
+    return text.replace(anchor, addition + anchor)
+
+def adapt_mouse(mod):
+    text = mod.read_text()
+    text = insert_once(text, "use android_activity::input::{InputEvent,",
+                       "mod input_state;\nuse android_activity::input::{Axis, Source, ToolType};\n")
+    text = insert_once(text, "    pending_redraw: bool,",
+                       "    mouse_buttons: u32,\n    mouse_inside: bool,\n")
+    text = insert_once(text, "            pending_redraw: false,",
+                       "            mouse_buttons: 0,\n            mouse_inside: false,\n")
+    text = insert_once(text, "                let phase = match motion_event.action()", mouse)
+    text = insert_once(text, "                    HAS_FOCUS.store(false, Ordering::Relaxed);", """
+                    for (button, state) in input_state::mouse_buttons(self.mouse_buttons, 0) {
+                        callback(event::Event::WindowEvent {
+                            window_id: window::WindowId(WindowId),
+                            event: event::WindowEvent::MouseInput {
+                                device_id: event::DeviceId(DeviceId(0)), state, button,
+                            },
+                        }, self.window_target());
+                    }
+                    self.mouse_buttons = 0;
+                    self.mouse_inside = false;
+""")
+    mod.write_text(text)
+
+# Inject before the driver's existing vendoring and workspace registration.
+source = driver.read_text()
+start = source.index("        # The patch is written against the file formatted")
+end = source.index('        shutil.copy(patch / "input_state.rs"', start)
+source = source[:start] + "        adapt_mouse(mod)\n" + source[end:]
+driver.write_text(source)
+runpy.run_path(str(driver), init_globals={"adapt_mouse": adapt_mouse}, run_name="__main__")
+if 'winit = { path = "vendor/winit-android" }' not in Path("Cargo.toml").read_text():
+    raise RuntimeError("Android mouse support was skipped")
