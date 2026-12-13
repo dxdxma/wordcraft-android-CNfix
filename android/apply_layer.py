@@ -55,3 +55,61 @@ driver.write_text(source)
 runpy.run_path(str(driver), init_globals={"adapt_mouse": adapt_mouse}, run_name="__main__")
 if 'winit = { path = "vendor/winit-android" }' not in Path("Cargo.toml").read_text():
     raise RuntimeError("Android mouse support was skipped")
+
+# Keep UI catalog and engine on the same app-private font directory.
+def edit_android(path, anchor, replacement):
+    target = Path(path)
+    content = target.read_text(encoding="utf-8")
+    if content.count(anchor) != 1:
+        raise RuntimeError(f"Android hook changed: {path}: {anchor}")
+    target.write_text(content.replace(anchor, replacement), encoding="utf-8")
+
+ui_src = "crates/ui-egui/src/"
+edit_android(ui_src + "app.rs", "font_generation: wordcraft_fonts::FontDb::global().generation(),",
+             "font_generation: if cfg!(target_os = \"android\") { u64::MAX } else { wordcraft_fonts::FontDb::global().generation() },")
+edit_android(ui_src + "app/fonts.rs", "        self.font_generation = generation;", """        self.font_generation = generation;
+        #[cfg(target_os = "android")]
+        if let Some(dir) = db.user_font_dir() {
+            let catalog = self.font_catalog();
+            catalog.set_app_dirs(vec![dir]);
+            catalog.rescan();
+        }""")
+
+title = ui_src + "chrome/title_bar.rs"
+anchor = "    let initials: String = app.session.user_initials()"
+edit_android(title, anchor, '    #[cfg(target_os = "android")]\n    ui.add_space(12.0);\n' + anchor)
+anchor = "    rects.push(out.response.rect);\n    super::union(rects)\n}"
+edit_android(title, anchor, """    rects.push(out.response.rect);
+    #[cfg(target_os = "android")]
+    {
+        ui.add_space(6.0);
+        let exit = ui.add_sized([32.0, 32.0], egui::Button::new(egui::RichText::new("×").size(22.0)).frame(false))
+            .on_hover_text("退出 WordCraft");
+        rects.push(exit.rect);
+        if exit.clicked() {
+            let _ = app.run("ui.quit", json!({}));
+        }
+    }
+    super::union(rects)
+}""")
+anchor = "        self.word.logic(ctx);"
+edit_android("apps/wordcraft-android/src/lib.rs", anchor, anchor + """
+        if self.word.quit_requested && self.word.close_requested() {
+            let _ = with_activity(&self.android, |env, activity| {
+                env.call_method(activity, "finish", "()V", &[])?;
+                Ok(())
+            });
+        }""")
+
+android = Path("packaging/android")
+provider = android / "java/ai/storyteller/wordcraft/CraftFonts.java"
+provider.write_bytes(Path(__file__).with_name("CraftFonts.java").read_bytes())
+manifest = android / "AndroidManifest.xml"
+edit_android(manifest, "<application ", """<permission android:name="ai.storyteller.wordcraft.android.permission.READ_FONTS"
+        android:protectionLevel="signature" />
+    <application """)
+edit_android(manifest, "</application>", """    <provider android:name="ai.storyteller.wordcraft.CraftFonts"
+            android:authorities="ai.storyteller.wordcraft.android.fonts"
+            android:permission="ai.storyteller.wordcraft.android.permission.READ_FONTS"
+            android:exported="true" android:grantUriPermissions="false" />
+    </application>""")
