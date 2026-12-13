@@ -1,0 +1,47 @@
+--- a/crates/ui-egui/src/app/fonts.rs
++++ b/crates/ui-egui/src/app/fonts.rs
+@@ -21,4 +21,43 @@
+ pub fn ui_fonts(lang: Lang) -> UiFonts<'static> {
+-    ui_fonts_with_optional_faces(lang, CRAFT_FONTS)
++    let fonts = ui_fonts_with_optional_faces(lang, CRAFT_FONTS);
++    #[cfg(target_os = "android")]
++    let fonts = fonts.craft_faces(&android_ui_faces());
++    fonts
+ }
++
++#[cfg(target_os = "android")]
++fn android_ui_faces() -> Vec<EmbeddedFace> {
++    use std::sync::LazyLock;
++    use wordcraft_fonts::{FontDb, FontFace};
++
++    // Keep system font buffers shared with the document database across UI rebuilds.
++    static FACES: LazyLock<Vec<Arc<FontFace>>> = LazyLock::new(|| {
++        let db = FontDb::global();
++        db.load_system_fonts();
++        let sample = ['中', '汉', '喵', '體'];
++        let regular = db.fallback_for_run(&sample, u32::MAX, false, false)
++            .or_else(|| db.fallback_for('汉', u32::MAX));
++        let Some(regular) = regular else {
++            log::warn!("No installed Chinese text face found on Android");
++            return Vec::new();
++        };
++        let bold = db.face(&regular.family, "Bold");
++        let mut faces = vec![regular];
++        if bold.weight >= 600.0 && sample.iter().all(|&c| bold.covers(c)) {
++            faces.push(bold);
++        }
++        for face in &faces {
++            log::info!("Android UI font: {} {} index {} weight {}", face.family, face.style, face.index(), face.weight);
++        }
++        faces
++    });
++    FACES.iter().map(|face| EmbeddedFace {
++        family: face.family.as_str(),
++        style: if face.weight >= 600.0 { "Bold" } else { "Regular" },
++        scripts: &["Hans", "Hant"],
++        index: face.index(),
++        bytes: face.data(),
++        role: None,
++    }).collect()
++}
+ 
