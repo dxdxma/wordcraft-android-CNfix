@@ -15,6 +15,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          path: port
+          sparse-checkout: android
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: storytold/wordcraft
+          ref: main
           path: src
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -26,8 +33,10 @@ jobs:
       - name: Add the Android layer on top of upstream
         working-directory: src
         run: |
+          echo "WordCraft upstream: $(git rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
           mkdir -p "$RUNNER_TEMP/layer"
           tar xzf ../fork/android-layer/wordcraft-android-layer.tar.gz -C "$RUNNER_TEMP/layer"
+          git -C "$RUNNER_TEMP/layer/overlay" apply "$GITHUB_WORKSPACE/port/android/host.patch"
           python3 "$RUNNER_TEMP/layer/apply_layer.py"
 
       - uses: actions/setup-java@v4
@@ -48,6 +57,7 @@ jobs:
         with:
           workspaces: src
           key: android-arm64
+          cache-on-failure: true
 
       - name: Install Android SDK parts
         run: |
@@ -62,6 +72,7 @@ jobs:
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$BIN/aarch64-linux-android28-clang"
           export CC_aarch64_linux_android="$BIN/aarch64-linux-android28-clang"
           export AR_aarch64_linux_android="$BIN/llvm-ar"
+          export CARGO_PROFILE_RELEASE_OPT_LEVEL=1
           export CARGO_PROFILE_RELEASE_LTO=false
           export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
           cargo build -p wordcraft-android --target "$TARGET" --release -j 3
