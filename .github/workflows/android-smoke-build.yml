@@ -1,4 +1,4 @@
-name: WordCraft Android smoke build
+name: WordCraft Android
 on:
   push:
     branches: [android-smoke-build]
@@ -143,18 +143,10 @@ jobs:
           export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
           cargo build -p wordcraft-android --target "$TARGET" --release -j 3
 
-      - name: Generate disposable APK signing key
-        run: |
-          mkdir -p ~/wordcraft-signing
-          openssl rand -base64 24 > ~/wordcraft-signing/password.txt
-          keytool -genkeypair -keystore ~/wordcraft-signing/key.p12 -storetype PKCS12 \
-            -storepass:file ~/wordcraft-signing/password.txt -alias wordcraft \
-            -keyalg RSA -keysize 2048 -validity 30 -dname "CN=WordCraft smoke build"
-      - name: Package and sign the APK
+      - name: Package and check Android app
         working-directory: src
         env:
-          VERSION: smoke
-          TAG: smoke
+          TAG: "build-${{ github.run_number }}"
         run: |
           BT="$ANDROID_HOME/build-tools/${BT_VERSION}"
           PLATFORM="$ANDROID_HOME/platforms/android-35/android.jar"
@@ -168,7 +160,7 @@ jobs:
           "$BT/d8" --release --min-api 28 --lib "$PLATFORM" --output "$B/dex" "$B/classes.jar"
           "$BT/aapt2" compile --dir "$B/res" -o "$B/resources.zip"
           "$BT/aapt2" link -I "$PLATFORM" --manifest packaging/android/AndroidManifest.xml \
-            --version-code "$(( $(date +%s) / 60 ))" --version-name "${TAG}" \
+            --version-code "$(( 100000000 + GITHUB_RUN_NUMBER ))" --version-name "${TAG}" \
             -o "$B/unsigned.apk" "$B/resources.zip"
 
           B="$B" LIB="target/${TARGET}/release/libwordcraft_android.so" python3 - <<'PY'
@@ -186,11 +178,7 @@ jobs:
           PY
 
           "$BT/zipalign" -f -P 16 4 "$B/unsigned.apk" "$B/aligned.apk"
-          APK="dist/WordCraft-${VERSION}-android-arm64-v8a.apk"
-          "$BT/apksigner" sign --ks ~/wordcraft-signing/key.p12 --ks-key-alias wordcraft \
-            --ks-pass "file:$HOME/wordcraft-signing/password.txt" --out "$APK" "$B/aligned.apk"
-          "$BT/apksigner" verify --verbose "$APK"
-          python3 - "$APK" <<'PY'
+          python3 - "$B/aligned.apk" <<'PY'
           import os, sys, zipfile
           from pathlib import Path
           with zipfile.ZipFile(sys.argv[1]) as apk:
@@ -202,14 +190,46 @@ jobs:
                   path = Path(os.environ["CRAFT_I18N_DIR"]) / "locales" / locale / catalog
                   if path.read_bytes() not in library:
                       raise SystemExit(f"Missing embedded catalog: {locale}/{catalog}")
-                  print(f"Verified {locale}/{catalog} in the signed APK")
+                  print(f"Verified {locale}/{catalog} in the APK")
           PY
-          echo "APK=$APK" >> "$GITHUB_ENV"
-
-      - name: Upload the APK as a build artifact (publish unchecked - no release)
-        uses: actions/upload-artifact@v4
+          cp "$B/aligned.apk" dist/aligned.bin
+      - uses: actions/upload-artifact@v4
         with:
-          name: wordcraft-android-smoke
-          path: src/dist/*.apk
-          retention-days: 14
+          name: signing-input-${{ github.run_id }}
+          path: src/dist/aligned.bin
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
 
+  sign:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: signing-input-${{ github.run_id }}
+      - name: Sign with the pinned WordCraft test certificate
+        env:
+          SIGNING: ${{ secrets.WORDCRAFT_TEST_SIGNING }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$SIGNING"
+          keydir=$(mktemp -d)
+          trap 'rm -f "$keydir/key.p12" "$keydir/password"; rmdir "$keydir"' EXIT
+          printf '%s' "${SIGNING%%:*}" | base64 --decode > "$keydir/key.p12"
+          printf '%s' "${SIGNING#*:}" > "$keydir/password"
+          unset SIGNING
+          tool="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          apk="WordCraft-Android-${GITHUB_RUN_NUMBER}-arm64-v8a.apk"
+          "$tool" sign --ks "$keydir/key.p12" --ks-key-alias wordcraft --ks-pass "file:$keydir/password" --out "$apk" aligned.bin
+          "$tool" verify --verbose --print-certs "$apk" | tee verify.txt
+          grep -Fxi 'Signer #1 certificate SHA-256 digest: f667129add61aec16671607c8ded46006523f583b7727e29622c20ce4cc64ad0' verify.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WordCraft-Android-${{ github.run_number }}
+          path: WordCraft-Android-*.apk
+          if-no-files-found: error
+          retention-days: 14
