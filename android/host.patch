@@ -228,17 +228,47 @@
 +        }
 +        embed::logic(ctx, || self.word.close_decision());
          self.save_prefs();
-@@ -768,3 +943,3 @@
+@@ -744,7 +919,3 @@
+             .collect();
+-        // The keyboard may have been put away (back gesture, another app): a tap in the document brings it back,
+-        // but a swipe or a scroll must not.
+-        if std::mem::take(&mut self.touch.tapped) && IME_BRIDGE && self.ime_wanted {
+-            show_keyboard(&self.android, true);
+-        }
++        // Process the tap in ui() once the editor has updated focus.
+         // Words and pastes from the on-screen keyboard (its clipboard strip) arrive through the hidden input view.
+@@ -768,3 +939,3 @@
          }
 -        self.word.raw_input_hook(ctx, raw);
 +        embed::before_input(ctx, |output| self.word.frame_input(output));
      }
-@@ -771,3 +946,4 @@
+@@ -771,3 +942,4 @@
      fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
 -        if self.welcome {
 +        embed::before_ui(ui.ctx(), _frame);
 +        if self.welcome {
              self.show_welcome(ui);
+@@ -783,9 +955,13 @@
+         self.show_doc_folder_dialog(ui.ctx());
+-        // Tell the hidden input view when the keyboard is wanted, so the keyboard talks to the app directly.
+-        let wants = IME_BRIDGE && ui.ctx().output(|o| o.ime.is_some());
+-        if wants != self.ime_wanted {
+-            log::info!("text input wanted: {wants}");
+-            self.ime_wanted = wants;
+-            show_keyboard(&self.android, wants);
+-        }
++        let tapped = std::mem::take(&mut self.touch.tapped);
++        let ctx = ui.ctx();
++        let editing_page = !self.word.ui.backstage && self.word.canvas.focused(ctx);
++        let on_page = editing_page && ctx.input(|input| input.pointer.interact_pos())
++            .is_some_and(|pos| self.word.canvas.contains(pos));
++        let wants = IME_BRIDGE && (ctx.output(|output| output.ime.is_some())
++            || (editing_page && (self.ime_wanted || (tapped && on_page))));
++        if wants != self.ime_wanted || (wants && tapped) {
++            self.ime_wanted = wants;
++            show_keyboard(&self.android, wants);
++        }
+         if wants {
 @@ -842,3 +1018,3 @@
  /// The picker's answer once it has closed: the path to open or save to, or cancelled.
 -fn poll_pick(app: &AndroidApp) -> Option<FileDialogAnswer> {
@@ -352,3 +382,79 @@
 +                picking: false,
 +                prefs_path,
                  saved: Vec::new(),
+--- a/packaging/android/java/ai/storyteller/wordcraft/WordCraftActivity.java
++++ b/packaging/android/java/ai/storyteller/wordcraft/WordCraftActivity.java
+@@ -720,3 +720,5 @@
+             Log.i(TAG, "keyboard asked for a connection");
+-            outAttrs.inputType = InputType.TYPE_NULL;
++            outAttrs.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE;
++            outAttrs.initialSelStart = 0;
++            outAttrs.initialSelEnd = 0;
+             final String[] pictureTypes = {"image/png", "image/jpeg", "image/gif", "image/webp", "image/*"};
+@@ -732,11 +734,22 @@
+             outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_ACTION_NONE;
+-            return new BaseInputConnection(this, false) {
+-                @Override public boolean commitText(CharSequence text, int newCursorPosition) {
+-                    if (text != null && text.length() > 1) {
+-                        Log.i(TAG, "keyboard handed over " + text.length() + " characters");
+-                        typed.add(text.toString());
+-                        return true;
+-                    }
+-                    return super.commitText(text, newCursorPosition);
+-                }
++            return new BaseInputConnection(this, true) {
++                @Override public boolean commitText(CharSequence text, int newCursorPosition) {
++                    // The document owns committed text. Only composing text lives in this connection.
++                    android.text.Editable buffer = getEditable();
++                    if (buffer != null) {
++                        BaseInputConnection.removeComposingSpans(buffer);
++                        buffer.clear();
++                        android.text.Selection.setSelection(buffer, 0);
++                    }
++                    if (text != null && text.length() > 0) typed.add(text.toString());
++                    return true;
++                }
++
++                @Override public boolean finishComposingText() {
++                    android.text.Editable buffer = getEditable();
++                    if (buffer != null && buffer.length() > 0) {
++                        return commitText(buffer.toString(), 1);
++                    }
++                    return super.finishComposingText();
++                }
+ 
+@@ -857,3 +870,4 @@
+     private void tryShowKeyboard(final int attemptsLeft) {
+-        try {
++        if (!wantKeyboard || ime == null) return;
++        try {
+             InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+@@ -862,3 +876,7 @@
+             if (!imm.isActive(ime)) imm.restartInput(ime);
+-            boolean shown = imm.showSoftInput(ime, 0);
++            boolean shown = imm.showSoftInput(ime, 0);
++            if (Build.VERSION.SDK_INT >= 30 && ime.hasWindowFocus()) {
++                android.view.WindowInsetsController controller = ime.getWindowInsetsController();
++                if (controller != null) controller.show(android.view.WindowInsets.Type.ime());
++            }
+             Log.i(TAG, "show keyboard: attempts left=" + attemptsLeft + " shown=" + shown + " focus=" + ime.hasFocus()
+@@ -887,7 +905,14 @@
+                 Log.i(TAG, "showKeyboard(" + show + ") ime=" + (ime != null));
+-                if (ime == null) return;
+-                wantKeyboard = show;
+-                if (show) {
+-                    tryShowKeyboard(8);
+-                    keepKeyboardUp();
++                wantKeyboard = show;
++                if (ime == null) {
++                    View target = getWindow().getDecorView().findFocus();
++                    if (target == null) return;
++                    InputMethodManager manager = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
++                    if (show) manager.showSoftInput(target, 0);
++                    else manager.hideSoftInputFromWindow(target.getWindowToken(), 0);
++                    return;
++                }
++                if (show) {
++                    ime.post(new Runnable() { @Override public void run() { tryShowKeyboard(8); } });
++                    keepKeyboardUp();
+                 } else {
