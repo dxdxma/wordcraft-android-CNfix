@@ -131,23 +131,46 @@ activity = "ai.storyteller.wordcraft.WordCraftActivity"
 anchor = f'<activity android:name="{activity}"'
 edit_android(manifest, anchor, anchor + ' android:process=":editor"')
 java = provider.with_name("WordCraftActivity.java")
+edit_android(java, "        super.onCreate(state);", """        synchronized (editorLock) { activeEditor = editorToken; }
+        super.onCreate(state);""")
 anchor = "public class WordCraftActivity extends NativeActivity {"
 edit_android(java, anchor, anchor + """
     private boolean approvedQuit;
+    private static final Object editorLock = new Object();
+    private static Object activeEditor;
+    private final Object editorToken = new Object();
+
+    private void retireEditor() {
+        synchronized (editorLock) {
+            if (activeEditor == editorToken) {
+                android.os.Process.killProcess(android.os.Process.myPid());
+            }
+        }
+    }
 
     public void finishApprovedQuit() {
         runOnUiThread(() -> {
             if (approvedQuit || isFinishing() || isDestroyed()) return;
             approvedQuit = true;
             finishAndRemoveTask();
+            if (!isFinishing()) {
+                approvedQuit = false;
+                return;
+            }
+            // NativeActivity can block its UI thread waiting for the render loop
+            // during pause, stop or destroy. Do not schedule this on that thread.
+            Thread cleanup = new Thread(() -> {
+                android.os.SystemClock.sleep(750);
+                retireEditor();
+            }, "WordCraft-quit");
+            cleanup.setDaemon(true);
+            cleanup.start();
         });
     }
 
     @Override public void onDestroy() {
         boolean endEditor = approvedQuit && isFinishing() && !isChangingConfigurations();
         super.onDestroy();
-        // winit cannot start a second event loop in this process. Only retire
-        // the isolated editor after NativeActivity has shut down the first one.
-        if (endEditor) android.os.Process.killProcess(android.os.Process.myPid());
+        if (endEditor) retireEditor();
     }
 """)
