@@ -1,0 +1,124 @@
+name: WordCraft Android smoke build
+on:
+  push:
+    branches: [android-smoke-build]
+permissions:
+  contents: read
+env:
+  TARGET: aarch64-linux-android
+  NDK_VERSION: 28.2.13676358
+  BT_VERSION: 35.0.0
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: src
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: HansaraKehan/CraftWord
+          ref: 7a05f1478fa7869bbf6fce3ca3ead3de1cbb8b1a
+          path: fork
+          persist-credentials: false
+      - name: Add the Android layer on top of upstream
+        working-directory: src
+        run: |
+          mkdir -p "$RUNNER_TEMP/layer"
+          tar xzf ../fork/android-layer/wordcraft-android-layer.tar.gz -C "$RUNNER_TEMP/layer"
+          python3 "$RUNNER_TEMP/layer/apply_layer.py"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install the Rust version upstream asks for
+        run: |
+          # egui 0.36 needs Rust 1.95 even where the workspace still says 1.90: never go below it.
+          RUSTV=$(grep -m1 '^rust-version' src/Cargo.toml | cut -d'"' -f2)
+          RUSTV=$(printf '%s\n%s\n' "${RUSTV:-1.95}" "1.95" | sort -V | tail -n1)
+          rustup toolchain install "$RUSTV" --profile minimal --target "$TARGET"
+          rustup default "$RUSTV"
+          rustc --version
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src
+          key: android-arm64
+
+      - name: Install Android SDK parts
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "platforms;android-35" "build-tools;${BT_VERSION}" "ndk;${NDK_VERSION}"
+
+      - name: Build native library (Rust)
+        working-directory: src
+        run: |
+          BIN="$ANDROID_HOME/ndk/${NDK_VERSION}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$BIN/aarch64-linux-android28-clang"
+          export CC_aarch64_linux_android="$BIN/aarch64-linux-android28-clang"
+          export AR_aarch64_linux_android="$BIN/llvm-ar"
+          export CARGO_PROFILE_RELEASE_LTO=false
+          export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+          cargo build -p wordcraft-android --target "$TARGET" --release -j 3
+
+      - name: Generate disposable APK signing key
+        run: |
+          mkdir -p ~/wordcraft-signing
+          openssl rand -base64 24 > ~/wordcraft-signing/password.txt
+          keytool -genkeypair -keystore ~/wordcraft-signing/key.p12 -storetype PKCS12 \
+            -storepass:file ~/wordcraft-signing/password.txt -alias wordcraft \
+            -keyalg RSA -keysize 2048 -validity 30 -dname "CN=WordCraft smoke build"
+      - name: Package and sign the APK
+        working-directory: src
+        env:
+          VERSION: smoke
+          TAG: smoke
+        run: |
+          BT="$ANDROID_HOME/build-tools/${BT_VERSION}"
+          PLATFORM="$ANDROID_HOME/platforms/android-35/android.jar"
+          B="$RUNNER_TEMP/apk"
+          mkdir -p "$B/classes" "$B/dex" "$B/res/drawable" dist
+          cp assets/app-icon/hicolor/256x256/apps/ai.storyteller.wordcraft.png "$B/res/drawable/icon.png"
+
+          javac -encoding UTF-8 --release 8 -classpath "$PLATFORM" -d "$B/classes" \
+            packaging/android/java/ai/storyteller/wordcraft/*.java
+          jar cf "$B/classes.jar" -C "$B/classes" .
+          "$BT/d8" --release --min-api 28 --lib "$PLATFORM" --output "$B/dex" "$B/classes.jar"
+          "$BT/aapt2" compile --dir "$B/res" -o "$B/resources.zip"
+          "$BT/aapt2" link -I "$PLATFORM" --manifest packaging/android/AndroidManifest.xml \
+            --version-code "$(( $(date +%s) / 60 ))" --version-name "${TAG}" \
+            -o "$B/unsigned.apk" "$B/resources.zip"
+
+          B="$B" LIB="target/${TARGET}/release/libwordcraft_android.so" python3 - <<'PY'
+          import os, zipfile
+          from pathlib import Path
+          b = Path(os.environ["B"])
+          with zipfile.ZipFile(b / "unsigned.apk", "a", compression=zipfile.ZIP_DEFLATED) as z:
+              z.write(b / "dex/classes.dex", "classes.dex")
+              z.write(os.environ["LIB"], "lib/arm64-v8a/libwordcraft_android.so")
+              for p in ["LICENSE-MIT", "LICENSE-APACHE", "ATTRIBUTION.md",
+                        "assets/app-icon/LICENSE.txt", "vendor/winit/LICENSE", "vendor/winit-android/LICENSE",
+                        *map(str, sorted(Path("assets/fonts").glob("*.txt")))]:
+                  if Path(p).exists():
+                      z.write(p, "assets/licenses/" + p.replace("/", "_"))
+          PY
+
+          "$BT/zipalign" -f -P 16 4 "$B/unsigned.apk" "$B/aligned.apk"
+          APK="dist/WordCraft-${VERSION}-android-arm64-v8a.apk"
+          "$BT/apksigner" sign --ks ~/wordcraft-signing/key.p12 --ks-key-alias wordcraft \
+            --ks-pass "file:$HOME/wordcraft-signing/password.txt" --out "$APK" "$B/aligned.apk"
+          "$BT/apksigner" verify --verbose "$APK"
+          echo "APK=$APK" >> "$GITHUB_ENV"
+
+      - name: Upload the APK as a build artifact (publish unchecked - no release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: wordcraft-android-smoke
+          path: src/dist/*.apk
+          retention-days: 14
+
