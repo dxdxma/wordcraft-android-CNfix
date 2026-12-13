@@ -117,18 +117,22 @@ jobs:
           persist-credentials: false
       - name: Include Chinese glyphs in the UI and document font stacks
         run: |
-          # The native document database embeds the full face. The UI builder
-          # subsets CJK faces marked ui to the embedded catalogs.
-          python3 - <<'PY'
-          from pathlib import Path
-          manifest = Path("craft-fonts/fonts/manifest.txt")
-          rows = manifest.read_text().splitlines()
-          index, = [i for i, row in enumerate(rows) if row.startswith("Noto Sans CJK SC | Regular | ")]
-          if len(rows[index].split(" | ")) != 8:
-              raise SystemExit("Review the Chinese font role in the updated manifest")
-          rows[index] += " | ui"
-          manifest.write_text("\n".join(rows) + "\n")
-          PY
+          # Android text fields and filenames need Han glyphs beyond the menu translations.
+          git -C src apply <<'PATCH'
+          --- a/crates/ui-egui/build.rs
+          +++ b/crates/ui-egui/build.rs
+          @@ -49,4 +49,9 @@
+               // Latin faces, so `CRAFT_FONTS_REQUIRED` binds the native build only.
+          -    let embed = craft_fonts_build::Embed::new().subset_to(catalogs).filter(move |face| !wasm || face.has_script("Jpan"));
+          +    let embed = if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
+          +        // Use the full Chinese face from the same manifest as the document renderer.
+          +        craft_fonts_build::Embed::new().filter(|face| !face.has_script("Jpan"))
+          +    } else {
+          +        craft_fonts_build::Embed::new().subset_to(catalogs).filter(move |face| !wasm || face.has_script("Jpan"))
+          +    };
+               let embed = if wasm { embed.required(false) } else { embed };
+               let embedded = embed.write("craft_fonts.rs");
+          PATCH
           echo "CRAFT_FONTS_DIR=$GITHUB_WORKSPACE/craft-fonts" >> "$GITHUB_ENV"
           echo "CRAFT_FONTS_REQUIRED=1" >> "$GITHUB_ENV"
           python3 -m pip install --quiet fonttools==4.59.2
@@ -222,17 +226,22 @@ jobs:
           from fontTools.ttLib import TTFont
           fonts = Path(os.environ["CRAFT_FONTS_DIR"]) / "fonts"
           document_font = fonts / "noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf"
-          ui_fonts = Path("target").glob("*/release/build/wordcraft-ui-egui-*/out/craft-fonts-ui/Noto-Sans-CJK-SC-Regular.otf")
-          ui_font = next((path for path in ui_fonts if path.read_bytes() in library), None)
-          if not ui_font or document_font.read_bytes() not in library:
-              raise SystemExit("Missing Chinese UI or document face in signed APK")
-          for face in (ui_font, document_font):
-              with TTFont(face) as font:
-                  cmap = font.getBestCmap()
-                  missing = [c for c in "文件保存字体中文開啟" if cmap.get(ord(c), ".notdef") == ".notdef"]
-                  if missing:
-                      raise SystemExit(f"{face.name} missing glyphs: {missing}")
-                  print(f"Verified {face} in APK: {len(cmap)} mapped characters")
+          builds = Path("target") / os.environ["TARGET"] / "release/build"
+          for crate in ("wordcraft-ui-egui", "wordcraft-fonts"):
+              tables = builds.glob(f"{crate}-*/out/craft_fonts.rs")
+              if not any(str(document_font) in table.read_text() for table in tables):
+                  raise SystemExit(f"{crate} did not register the full Chinese font")
+              print(f"Verified full Noto Sans CJK SC in {crate}")
+          if document_font.read_bytes() not in library:
+              raise SystemExit("Full Chinese font missing from signed APK")
+          with TTFont(document_font) as font:
+              cmap = font.getBestCmap()
+              for char in "文件保存字体中文開啟喵猫咪":
+                  glyph = cmap.get(ord(char), ".notdef")
+                  if font.getGlyphID(glyph) == 0:
+                      raise SystemExit(f"Missing glyph for {char}")
+                  print(f"U+{ord(char):04X} {char}: {glyph}")
+              print(f"Verified {len(cmap)} mapped characters")
           for locale in ("zh-hans", "zh-hant"):
               for catalog in ("common.tsv", "wordcraft.tsv"):
                   path = Path(os.environ["CRAFT_I18N_DIR"]) / "locales" / locale / catalog
