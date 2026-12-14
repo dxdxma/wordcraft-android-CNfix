@@ -1,114 +1,118 @@
-<p align="center">
-  <img src="assets/app-icon/hicolor/256x256/apps/ai.storyteller.wordcraft.png" width="100" height="100" alt="WordCraft 应用图标">
-</p>
-
-<h1 align="center">WordCraft Android 中文优化版</h1>
+<p align="center"><b>This Android port is a Vibe Coding project programmed by Codex 6.3.</b><br>
+<a href="README.zh-CN.md">简体中文</a> · English</p>
 
 <p align="center">
-  <b>本项目的 Android 移植与中文优化采用 Vibe Coding（AI 辅助编程）实现。</b><br>
-  面向 Android 平板的 WordCraft 社区移植，重点改善中文排版、字体管理、触摸与鼠标编辑体验。
+  <img src="assets/app-icon/hicolor/256x256/apps/ai.storyteller.wordcraft.png" width="100" height="100" alt="WordCraft app icon">
+</p>
+
+<h1 align="center">WordCraft for Android</h1>
+
+<p align="center">
+  A community port for Android tablets with improved Chinese typography, font management, and editing with touch and mouse.
 </p>
 
 <p align="center">
-  <a href="https://github.com/dxdxma/wordcraft-android-CNfix/actions/workflows/android-smoke-build.yml?query=branch%3Aandroid-smoke-build">下载 APK</a> ·
-  <a href="#字体管理">字体管理</a> ·
-  <a href="https://github.com/dxdxma/wordcraft-android-CNfix/tree/android-smoke-build/android">Android 补丁</a> ·
-  <a href="https://github.com/storytold/wordcraft">上游 WordCraft</a>
+  <a href="https://github.com/dxdxma/wordcraft-android-CNfix/releases/latest">Download APK</a> ·
+  <a href="#font-management">Font management</a> ·
+  <a href="https://github.com/dxdxma/wordcraft-android-CNfix/tree/android-integrated/android">Android patches</a> ·
+  <a href="https://github.com/storytold/wordcraft">Upstream WordCraft</a>
 </p>
 
-[WordCraft](https://github.com/storytold/wordcraft) 是 ArtCraft 团队用 Rust 开发的开源文字处理器，支持读写 DOCX、样式、表格、批注、修订和引用。本项目在原有编辑器上适配 Android，保留功能区和桌面式文档操作，方便在平板上使用触屏、键盘和鼠标。
+[WordCraft](https://github.com/storytold/wordcraft) is an open-source word processor written in Rust by the ArtCraft team. It reads and writes DOCX files and supports styles, tables, comments, tracked changes, and citations. This port brings the ribbon and desktop editing workflow to Android tablets with touch, keyboard, and mouse support.
 
-这是社区测试版，与上游独立发布。下文介绍 Android 分支的实现，下载时请以对应构建的提交内容为准。涉及输入法、系统字体和多窗口的表现可能因设备而异。
+This community test build has its own release schedule. The features below describe the Android branch. Check the commit for your build to see which changes it includes. Input methods, system fonts, and multi-window behavior can vary by device.
 
-## 下载与安装
+## Download and installation
 
-1. 打开 [WordCraft Android 构建列表](https://github.com/dxdxma/wordcraft-android-CNfix/actions/workflows/android-smoke-build.yml?query=branch%3Aandroid-smoke-build)，选择最近一次带绿色对勾的构建。
-2. 登录 GitHub，在页面底部的 **Artifacts** 下载 `WordCraft-Android-编号`，解压后安装 `WordCraft-Android-编号-arm64-v8a.apk`。请跳过供签名任务使用的 `signing-input`。
-3. 首次安装时按系统提示允许安装。升级前请保存文档。当前构建使用固定测试签名，同包名、同签名的较新版本可覆盖安装。
+Download the ARM64 APK from **Assets** on the [latest release page](https://github.com/dxdxma/wordcraft-android-CNfix/releases/latest). For development builds, follow these steps.
 
-| 项目 | 当前配置 |
+1. Open [WordCraft Android builds](https://github.com/dxdxma/wordcraft-android-CNfix/actions/workflows/android-smoke-build.yml?query=branch%3Aandroid-integrated) and select the latest run with a green check mark.
+2. Sign in to GitHub. Under **Artifacts**, download `WordCraft-Android-<number>`, extract it, and install `WordCraft-Android-<number>-arm64-v8a.apk`. Skip `signing-input`, which is for the signing job.
+3. On first installation, follow the Android prompts to allow installation. Save your documents before updating. Current builds use a fixed test certificate, so newer builds with the same package name and signature can update the app in place.
+
+| Item | Current configuration |
 | --- | --- |
-| 系统与架构 | Android 9（API 28）及以上，ARM64，需支持 OpenGL ES 3.0 |
-| 包名 | `ai.storyteller.wordcraft.android` |
-| 版本 | `build-编号`，对应 GitHub Actions 构建编号 |
-| 下载有效期 | 签名 APK 产物保留 14 天 |
+| Requirements | Android 9 (API 28) or later, ARM64, OpenGL ES 3.0 |
+| Package name | `ai.storyteller.wordcraft.android` |
+| Version | `build-<number>`, matching the GitHub Actions run number |
+| Actions artifact retention | Signed APK artifacts are available for 14 days |
 
-旧测试包如果签名不同，系统可能拒绝覆盖安装。**卸载前请备份文档、导入字体的原文件和需要保留的数据**，卸载会清除应用私有文件。
+Android may reject an update if an older test build used a different certificate. **Back up your documents, original font files, and any other data you want to keep before uninstalling.** Uninstalling removes app-private files.
 
-## Android 优化一览
+## Android improvements
 
-### 中文显示与输入
+### Chinese display and input
 
-| 优化要点 | 详细说明 |
+| Feature | Details |
 | --- | --- |
-| **内置简体和繁体中文** | 编译时包含简体、繁体中文语言资源，构建过程检查两套翻译文件。 |
-| **中文显示优先适配系统字体** | 界面、顶部文件名框和文档可使用设备的中文字体，改善中文显示为方框和部分汉字缺失的问题。设备提供合适的粗体字形时，中文也可以使用相应字重。 |
-| **改善中文输入与键盘收起体验** | 调整输入法连接和组词提交，支持单个汉字上屏、连续中文输入和粘贴。点按编辑区后根据焦点唤起键盘，取消会在用户主动收起后再次拉起键盘的定时检查。 |
+| **Interface languages** | New Android builds include English and every available WordCraft translation, including Simplified and Traditional Chinese. The build checks each catalog in the APK. Some translations are incomplete. |
+| **Chinese system fonts** | The interface, title-bar filename field, and document text can use Chinese fonts installed on the device. This reduces missing characters and placeholder boxes. Bold Chinese text uses the corresponding weight when the device provides it. |
+| **Chinese input and keyboard dismissal** | The input connection handles single characters, continuous Chinese input, and pasting. Tapping an editor opens the keyboard according to focus. A timer that could reopen the keyboard after dismissal has been removed. |
 
-### 触摸、鼠标与编辑
+### Touch, mouse, and editing
 
-| 优化要点 | 详细说明 |
+| Feature | Details |
 | --- | --- |
-| **长按拖选，松手保留选区** | 手指滑动浏览文档，长按后拖动选择文字。拖选松手保留选区，原地长按仍可打开上下文菜单。 |
-| **鼠标操作更接近桌面习惯** | 鼠标按键、移动和滚轮使用独立事件。按住左键拖动可选字，右键可打开菜单。调整选区浮动工具栏与右键菜单的显示层次，减少重复工具栏和阴影覆盖。 |
-| **手指滚动默认跟手，速度可调** | 在 **选项 → 高级 → 滚动** 中调整触控板滚动速度。Android 文档的手指滚动也使用该设置。未设置时默认超慢（1×），另有慢（2×）、正常（4×）和快（8×）。保留已有速度偏好，鼠标滚轮单独设置。 |
-| **长按可连续撤销或恢复** | 左上角快速访问工具栏的撤销和恢复支持单击一步或长按连续执行。按住约 450 毫秒后开始重复，每次间隔约 120 毫秒。松手、移出按钮或没有更多历史记录时停止。 |
+| **Touch selection** | Swipe to scroll. Press and hold, then drag to select text. Lifting your finger keeps the selection. Hold still to open the context menu. |
+| **Mouse controls** | The app handles mouse buttons, movement, and wheel events separately. Drag with the left button to select text and right-click to open the menu. Layering adjustments reduce duplicate toolbars and shadows over the menu. |
+| **Adjustable scrolling** | The touchpad speed under **Options → Advanced → Scrolling** also controls finger scrolling in Android documents. The default is Super Slow (1×). Slow (2×), Normal (4×), and Fast (8×) are also available. Existing preferences are preserved. The mouse wheel has a separate setting. |
+| **Repeat Undo and Redo** | Tap a button on the Quick Access Toolbar for one step or hold it to repeat. Repetition starts after about 450 ms and continues every 120 ms until you release, move off the button, or reach the end of the history. |
 
-### 界面与窗口
+### Interface and windows
 
-| 优化要点 | 详细说明 |
+| Feature | Details |
 | --- | --- |
-| **文件侧边栏动画支持单独开关** | 点击“文件”可展开开始页，即使没有打开文档也有过渡动画。返回时蓝色侧栏向左退出，其他元素淡出。可在 **选项 → 高级 → 动画 → 文件侧边栏动画** 中关闭，动画仍受全局设置影响。 |
-| **标题栏和功能区对齐，按钮留出边距** | 移除主界面的 Follow 按钮，调整共享按钮的上、下和右侧留白，增加头像与搜索框间距。根据功能区位置对齐头像和共享按钮中心、搜索框右边缘和编辑按钮右边缘。 |
-| **点击整个搜索框都能查看建议** | 点按搜索框文字区域或放大镜都可以打开命令建议，窄窗口保留紧凑搜索入口。 |
-| **多窗口使用系统控件** | 分屏和自由窗口模式下恢复系统栏，由系统提供可用的窗口控件。实际按钮由设备系统决定。未加入额外的应用内退出按钮。 |
-| **接入 Android 文件和剪贴板服务** | 接入 Android 文件选择器、保存流程和剪贴板。编辑重要文档时请先保存，再使用系统窗口关闭按钮。 |
+| **File sidebar animation** | Opening File animates the start screen even when no document is open. On return, the blue sidebar slides left and the other elements fade out. Toggle this under **Options → Advanced → Animations → File sidebar animation**. The global animation setting also applies. |
+| **Title bar and ribbon alignment** | The Follow button has been removed. Share has extra space above, below, and to the right. The avatar sits farther from Search and aligns with the center of Share. The right edge of Search aligns with the right edge of Editing. |
+| **Search suggestions** | Tap the text area or the magnifying glass to see command suggestions. Narrow windows use a compact search control. |
+| **System window controls** | Split-screen and freeform windows use system bars. The device determines which window buttons appear. There is no additional in-app exit button. |
+| **Android files and clipboard** | WordCraft uses the Android file picker, save flow, and clipboard. Save important work before closing a window with the system controls. |
 
-## 字体管理
+## Font management
 
-打开 **文件 → 选项 → 字体**。默认只显示用户导入的字体，打开“显示系统字体”查看完整列表。可搜索字体名称、筛选“仅禁用”、逐个启用或禁用，或使用“全部启用”恢复所有字体。统计、筛选和操作分行显示。
+Open **File → Options → Fonts**. By default, the page lists only imported fonts. Turn on **Show system fonts** to see the full list. Search by name, filter by **Disabled only**, enable or disable individual fonts, or choose **Enable all**. Counts, filters, and actions appear on separate rows.
 
-**禁用会影响已有文档。** 字体会从选择列表中隐藏，已使用该字体的文字改用替代字体显示，换行和分页可能变化。重新启用后可以恢复。隐藏系统字体列表本身不会禁用系统字体。
+**Disabling a font affects existing documents.** The font disappears from the picker, and text that uses it displays in a substitute font. Line and page breaks may change. Re-enable the font to restore it. Hiding system fonts from the list leaves them enabled.
 
-### 添加单个字体
+### Add a single font
 
-点击“导入字体或字体包…”选择字体文件，确认后立即生效。支持 TTF、OTF、TTC、OTC、WOFF、WOFF2。也可以在 Android 文件管理器中对 TTF、OTF 使用“打开方式 → WordCraft”。导入后会刷新字体列表。
+Choose **Import fonts or font archive…** and select a font file. It becomes available as soon as you confirm, and the picker refreshes. Supported formats include TTF, OTF, TTC, OTC, WOFF, and WOFF2. For TTF and OTF files, you can also choose **Open with → WordCraft** in your Android file manager.
 
-### 从 ZIP 批量导入
+### Import a ZIP archive
 
-1. 选择 ZIP，按钮旁显示读取和扫描进度。后台遍历各层文件夹，校验字体并统计重复、无效或不支持的文件。嵌套的 ZIP 不会再次解压。
-2. 扫描完成后，确认窗口列出可导入的字体文件、字形名称、路径和大小。默认全选，可取消勾选。字体集合按文件选择。
-3. 本次所选与之前待生效的文件合计超过 **20 个文件或 64 MiB** 时，应用再次询问。点击“取消”回到选择窗口，保留勾选状态。
-4. 保存成功后，字体页显示提示横幅。**字体包在下次完全启动 WordCraft 时生效**，当前文档不会因批量导入逐个重新排版。切到后台再切回来可能仍是同一次运行。
+1. Select a ZIP file. Progress appears beside the import button. WordCraft scans subfolders in the background, validates fonts, and counts duplicate, invalid, and unsupported files. It skips nested ZIP archives.
+2. The confirmation dialog lists eligible files, face names, paths, and sizes. All files are selected by default. Clear any you want to skip. Font collections are selected as whole files.
+3. If your selection and pending imports together exceed **20 files or 64 MiB**, WordCraft asks for confirmation again. Cancel returns to the list with your selections intact.
+4. A banner confirms that the files have been staged. **Batch imports take effect the next time WordCraft starts from scratch.** This avoids reflowing the current document for every font. Switching away and back may leave the same process running.
 
-建议按需勾选，字体越多，启动时的内存和加载时间可能越大。单个文件和解码后的单个字体各限 50 MiB，ZIP 最多 512 MiB、10,000 个条目，字体扫描展开量及待加载字体各限 512 MiB。用户字体上限为 1,000 个文件。
+Select only the fonts you need. Larger collections can increase startup time and memory use. Each file and each decoded font is limited to 50 MiB. ZIP archives can contain up to 10,000 entries and be up to 512 MiB. Expanded scan data and pending fonts each have a separate 512 MiB limit. You can install up to 1,000 user font files.
 
-### 字体存储和共享
+### Font storage and sharing
 
-字体保存在应用私有目录 `files/fonts`。待生效的字体包单独保存在 `files/pending-fonts`。已安装字体可通过只读接口 `content://ai.storyteller.wordcraft.android.fonts/fonts` 共享给具备签名权限、使用同一证书的兼容应用。此接口由 WordCraft 提供，卸载后其他应用无法再通过它读取字体。请自行保留原始字体文件并遵守各字体授权。
+WordCraft stores installed fonts in the app-private directory `files/fonts` and pending imports in `files/pending-fonts`. Compatible apps signed with the same certificate and granted the signature permission can read installed fonts through `content://ai.storyteller.wordcraft.android.fonts/fonts`. WordCraft provides this read-only interface, so uninstalling WordCraft removes access through it. Keep your original files and follow each font’s license.
 
-## 开发与构建
+## Development and builds
 
-Android 代码维护在 [android-smoke-build 分支](https://github.com/dxdxma/wordcraft-android-CNfix/tree/android-smoke-build)。推送到该分支会触发 [GitHub Actions 工作流](https://github.com/dxdxma/wordcraft-android-CNfix/blob/android-smoke-build/.github/workflows/android-smoke-build.yml)。
+Android changes live on the [android-integrated branch](https://github.com/dxdxma/wordcraft-android-CNfix/tree/android-integrated). Pushes to that branch trigger the [GitHub Actions workflow](https://github.com/dxdxma/wordcraft-android-CNfix/blob/android-integrated/.github/workflows/android-smoke-build.yml).
 
-构建时取 [上游 main](https://github.com/storytold/wordcraft/tree/main) 的当前源码，叠加固定版本的 [CraftWord Android 适配层](https://github.com/HansaraKehan/CraftWord/tree/7a05f1478fa7869bbf6fce3ca3ead3de1cbb8b1a) 和本项目补丁。补丁独立维护，无需手工把整套 Android 改动合入上游。若上游更改了相关接口，仍需检查补丁是否适用。
+Each build takes the current [upstream main branch](https://github.com/storytold/wordcraft/tree/main), applies a pinned [CraftWord Android layer](https://github.com/HansaraKehan/CraftWord/tree/7a05f1478fa7869bbf6fce3ca3ead3de1cbb8b1a), and adds this project’s patches. Maintaining the patches separately avoids manually merging the entire port into upstream. Changes to upstream interfaces may still require patch updates.
 
-| [android/](https://github.com/dxdxma/wordcraft-android-CNfix/tree/android-smoke-build/android) 中的文件 | 用途 |
+| Files in [android/](https://github.com/dxdxma/wordcraft-android-CNfix/tree/android-integrated/android) | Purpose |
 | --- | --- |
-| `host.patch`、`apply_layer.py` | Android 宿主、文件访问、输入、手势、窗口和设置 |
-| `interface.patch`、`widgets.patch` | 标题栏、功能区、侧边栏动画、搜索和弹出菜单 |
-| `system-fonts.patch`、`font-options.patch` | 中文字体、字体设置、禁用与替代显示 |
-| `font_batch.rs`、`font_batch.java.inc` | ZIP 扫描、勾选、确认、暂存与启动加载 |
-| `CraftFonts.java` | 同签名应用的只读字体接口 |
+| `host.patch`, `apply_layer.py` | Android host, file access, input, gestures, windows, and settings |
+| `interface.patch`, `widgets.patch` | Title bar, ribbon, sidebar animation, search, and pop-up menus |
+| `system-fonts.patch`, `font-options.patch` | Chinese fonts, font preferences, disabling fonts, and substitution |
+| `font_batch.rs`, `font_batch.java.inc` | ZIP scanning, selection, confirmation, staging, and loading at startup |
+| `CraftFonts.java` | Read-only font access for apps signed with the same certificate |
 
-工作流缓存 Android NDK、Rust 工具链、依赖和工作区编译产物。缓存命中后仍会编译有变化的部分。构建和签名分为独立任务，签名材料不存放在源码中。自行构建时请使用自己的签名配置。
+The workflow caches the Android NDK, Rust toolchain, dependencies, and workspace build outputs. Changed components still need to compile after a cache hit. Building and signing run in separate jobs. Signing credentials stay outside the source tree. Use your own signing configuration for personal builds.
 
-## 测试与反馈
+## Testing and feedback
 
-请附上构建编号、设备型号、系统版本、输入方式和复现步骤。涉及字体时，请提供字体名称和格式。涉及排版时，请使用不含敏感信息的示例文档。
+Include the build number, device model, Android version, input method, and steps to reproduce the issue. For font issues, include the font name and format. For layout issues, use a sample document without sensitive information.
 
-目前需要重点实测不同输入法下的键盘收起、长按拖选、持续撤销与恢复、大型字体包启动耗时和多窗口表现。绘图笔可用性、手写笔适配、滚动惯性和批量撤销历史列表的交互仍待完善。
+Testing priorities include keyboard dismissal across input methods, touch selection, repeated Undo and Redo, startup time with large font archives, and multi-window behavior. Drawing tools, stylus support, inertial scrolling, and the undo history list still need work.
 
-## 致谢与许可
+## Credits and licensing
 
-感谢 [ArtCraft / WordCraft](https://github.com/storytold/wordcraft)、[HansaraKehan / CraftWord](https://github.com/HansaraKehan/CraftWord) 以及上游翻译和开源社区的贡献。原项目介绍见 [WordCraft README](https://github.com/storytold/wordcraft/blob/main/README.md)。仓库附有 [MIT](LICENSE-MIT) 和 [Apache-2.0](LICENSE-APACHE) 许可，第三方组件和字体按各自许可使用。
+Thanks to [ArtCraft / WordCraft](https://github.com/storytold/wordcraft), [HansaraKehan / CraftWord](https://github.com/HansaraKehan/CraftWord), upstream translators, and the open-source community. See the [original WordCraft README](https://github.com/storytold/wordcraft/blob/main/README.md) for the upstream project overview. The repository includes the [MIT](LICENSE-MIT) and [Apache-2.0](LICENSE-APACHE) licenses. Third-party components and fonts are subject to their respective licenses.

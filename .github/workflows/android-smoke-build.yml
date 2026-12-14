@@ -104,10 +104,9 @@ jobs:
           path: translations
           persist-credentials: false
           sparse-checkout: |
-            locales/zh-hans
-            locales/zh-hant
+            locales
             language-data
-      - name: Require Simplified and Traditional Chinese catalogs
+      - name: Load all WordCraft translations and require both Chinese catalogs
         run: |
           for locale in zh-hans zh-hant; do
             test -s "translations/locales/$locale/wordcraft.tsv"
@@ -203,12 +202,17 @@ jobs:
           print("Verified Android recovery lock in APK")
           if b"Android UI font:" not in library:
               raise SystemExit("Missing Android system font adapter")
-          for locale in ("zh-hans", "zh-hant"):
-              for catalog in ("common.tsv", "wordcraft.tsv"):
-                  path = Path(os.environ["CRAFT_I18N_DIR"]) / "locales" / locale / catalog
-                  if path.read_bytes() not in library:
-                      raise SystemExit(f"Missing embedded catalog: {locale}/{catalog}")
-                  print(f"Verified {locale}/{catalog} in the APK")
+          root = Path(os.environ["CRAFT_I18N_DIR"]) / "locales"
+          catalogs = sorted(root.glob("*/wordcraft.tsv"))
+          if len(catalogs) <= 2:
+              raise SystemExit("Expected the full WordCraft translation checkout")
+          for app in catalogs:
+              shared = app.with_name("common.tsv")
+              for path in (app, shared) if shared.exists() else (app,):
+                  data = path.read_bytes()
+                  if not data or data not in library:
+                      raise SystemExit(f"Missing embedded catalog: {path.relative_to(root)}")
+          print(f"Verified {len(catalogs)} WordCraft translations in the APK")
           PY
           cp "$B/aligned.apk" dist/aligned.bin
       - uses: actions/upload-artifact@v4
