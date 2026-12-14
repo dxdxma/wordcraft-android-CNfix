@@ -78,6 +78,19 @@ def adapt_mouse(mod):
     if text.count(native_ime) != 1:
         raise RuntimeError("Review Android native IME hook")
     text = text.replace(native_ime, "    pub fn set_ime_allowed(&self, _allowed: bool) {}")
+    # Android also sends ConfigChanged for keyboard attachment and removal.
+    text = insert_once(text, "    pending_redraw: bool,", "    last_scale: f64,\n")
+    text = insert_once(text, "            pending_redraw: false,",
+                       "            last_scale: MonitorHandle::new(android_app.clone()).scale_factor(),\n")
+    old = """                    let old_scale_factor = monitor.scale_factor();
+                    let scale_factor = monitor.scale_factor();
+                    if (scale_factor - old_scale_factor).abs() < f64::EPSILON {"""
+    if text.count(old) != 1:
+        raise RuntimeError("Review winit Android configuration changes")
+    text = text.replace(old, """                    let scale_factor = monitor.scale_factor();
+                    let old_scale_factor = std::mem::replace(&mut self.last_scale, scale_factor);
+                    self.pending_redraw = true;
+                    if (scale_factor - old_scale_factor).abs() > f64::EPSILON {""")
     mod.write_text(text)
 
 # Inject before the driver's existing vendoring and workspace registration.
@@ -610,3 +623,118 @@ edit_android(java, """            } else if (!shown && nativeView != null) {
 anchor = "                wantKeyboard = show;"
 edit_android(java, anchor, anchor + """
                 if (show && Build.VERSION.SDK_INT >= 30 && keyboardVisible()) return;""")
+
+# Some keyboard covers also change navigation devices. Keep the native editor alive.
+edit_android(manifest, "orientation|keyboardHidden|keyboard|screenSize",
+             "orientation|keyboardHidden|keyboard|navigation|screenSize")
+anchor = "    private boolean dismissVisibleKeyboard() {"
+edit_android(java, anchor, """    @Override public void onConfigurationChanged(android.content.res.Configuration config) {
+        Log.i(TAG, "configuration begin: keyboard=" + config.keyboard + " hardHidden=" +
+                config.hardKeyboardHidden + " navigation=" + config.navigation + " density=" + config.densityDpi);
+        super.onConfigurationChanged(config);
+        Log.i(TAG, "configuration delivered");
+    }
+
+""" + anchor)
+
+# Recovery stays on internal storage. Use a real advisory lock on Android;
+# preserve retry/backoff and keep the descriptor alive for the ownership period.
+edit_android("crates/engine/Cargo.toml", "[target.'cfg(target_vendor = \"apple\")'.dependencies]\nrustix =",
+             "[target.'cfg(any(target_vendor = \"apple\", target_os = \"android\"))'.dependencies]\nrustix =")
+recovery = "crates/engine/src/recovery/desktop.rs"
+anchor = "    fn lock(&self, id: &str) -> Result<File, String> {"
+edit_android(recovery, anchor, """    #[cfg(target_os = "android")]
+    fn lock(&self, id: &str) -> Result<File, String> {
+        use rustix::fs::{flock, FlockOperation};
+        if !id_ok(id) { return Err("invalid recovery id".into()); }
+        let file = private_file(&self.root.join(id).join("owner.lock"), false)
+            .map_err(|e| format!("无法打开恢复副本锁文件：{e}"))?;
+        for attempt in 0..=LOCK_RETRIES {
+            match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+                Ok(()) => return Ok(file),
+                Err(e) if e == rustix::io::Errno::AGAIN || e == rustix::io::Errno::INTR => {
+                    if attempt == LOCK_RETRIES { break; }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(e) => return Err(format!("无法锁定恢复副本：{}", io::Error::from(e))),
+            }
+        }
+        Err("恢复副本正在使用中，请稍后重试".into())
+    }
+    #[cfg(not(target_os = "android"))]
+""" + anchor)
+
+# Only suggest a location. Keep the current folder grant until the user confirms another.
+anchor = "                    startActivityForResult(intent, REQ_PICK_FOLDER);"
+edit_android(java, anchor, """                    if (docTreeUri == null) {
+                        File docs = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS);
+                        File target = new File(docs, "WordCraft");
+                        boolean ready = target.isDirectory() || (allFilesAccess() && target.mkdirs());
+                        String folder = ready ? "primary:Documents/WordCraft" : "primary:Documents";
+                        intent.putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI,
+                            android.provider.DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", folder));
+                        fontNotice(ready ? "请选择 Documents/WordCraft 作为文档目录" :
+                            "请在 Documents 中新建或打开 WordCraft 文件夹，然后选择该文件夹");
+                    }
+""" + anchor)
+
+# The Close command is dispatched after painting the menu. Retain that frame
+# until close_document succeeds, even when the user needs a save prompt.
+backstage = ui_src + "backstage.rs"
+edit_android(backstage, "        let _ = menu_button(name, crate::icons::id(icon))",
+             "        let item = menu_button(name, crate::icons::id(icon))")
+anchor = """            .selected(current == id)
+            .enabled(on)
+            .show(ui);"""
+edit_android(backstage, anchor, anchor + """
+        if id == "close" && clicked(&item) {
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("android.close_document"), true));
+        }""")
+anchor = """        self.close_shown_document()?;
+        self.recovery_seen = true;"""
+edit_android(ui_src + "app/files.rs", anchor, """        let closing = self.backstage_state.close_frame.take();
+""" + anchor + """
+        if let Some(mut frame) = closing {
+            frame.start = -1.0;
+            self.backstage_state.departure = Some(frame);
+        }""")
+
+# Called both on returning from the first grant and on launches with access.
+# Ensure the default folder exists even with no previous documents to migrate.
+anchor = "    public String migrateDocuments() {"
+edit_android(java, anchor, anchor + """
+        if (allFilesAccess() && docTreeUri == null) {
+            File docs = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS);
+            File target = new File(docs, "WordCraft");
+            if (!target.isDirectory() && !target.mkdirs() && !target.isDirectory()) {
+                Log.w(TAG, "Cannot create Documents/WordCraft");
+                fontNotice("无法创建 Documents/WordCraft，请检查存储空间或选择其他文档目录");
+            }
+        }""")
+
+# Default documents follow Android storage access. Do not touch manually selected SAF trees.
+anchor = """        File dir = allFilesAccess()
+            ? new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), "WordCraft")
+            : new File(getFilesDir(), "documents");
+        if (!dir.isDirectory() && !dir.mkdirs()) {
+            dir = new File(getFilesDir(), "documents");
+            dir.mkdirs();
+        }
+        return dir;"""
+edit_android(java, anchor, """        if (allFilesAccess()) {
+            File shared = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), "WordCraft");
+            if (shared.isDirectory() || shared.mkdirs()) return shared;
+        }
+        File base = getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS);
+        if (base != null) {
+            File scoped = new File(base, "WordCraft");
+            if (scoped.isDirectory() || scoped.mkdirs()) return scoped;
+        }
+        // External storage is temporarily unavailable.
+        File internal = new File(getFilesDir(), "documents");
+        internal.mkdirs();
+        return internal;""")
+anchor = '            File from = new File(getFilesDir(), "documents");'
+edit_android(java, anchor, """            if (docTreeUri != null || !allFilesAccess()) return "0";
+            // Existing Android/data files retain their paths and recent-document links.
+""" + anchor)

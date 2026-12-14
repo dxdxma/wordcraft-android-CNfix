@@ -43,16 +43,17 @@
          // must not take its flags.
 --- a/crates/ui-egui/src/backstage.rs
 +++ b/crates/ui-egui/src/backstage.rs
-@@ -98,4 +98,8 @@
+@@ -98,4 +98,9 @@
  #[derive(Default)]
  pub(crate) struct BackstageState {
 +    #[cfg(target_os = "android")]
 +    pub(crate) opened_at: Option<f64>,
 +    #[cfg(target_os = "android")]
 +    pub(crate) departure: Option<Departure>,
++    pub(crate) close_frame: Option<Departure>,
      /// Why the last attempt to open a recent document failed.
      pub(crate) open_error: Option<String>,
-@@ -168,4 +172,17 @@
+@@ -168,4 +173,17 @@
  pub(crate) fn show(ui: &mut Ui, cx: &mut BodyCx<'_>, app: &mut WordApp) {
      let ctx = ui.ctx().clone();
 +    #[cfg(target_os = "android")]
@@ -70,11 +71,11 @@
 +    };
      // No document open (#1129): only the pages that open or create one, and Options.
      let has_document = app.has_document();
-@@ -193,6 +210,31 @@
+@@ -193,6 +211,31 @@
      let show_discord = app.ui.show_discord;
      // The row starts at the reading start, so the side menu is at the right in a mirrored interface.
 +    #[cfg(target_os = "android")]
-+    let capture = !app.ui.backstage && !ui.is_sizing_pass() && app.ui.sidebar_animation && app.animations_on() && app.system_animations();
++    let capture = (!app.ui.backstage || ctx.input(|i| i.pointer.any_click())) && !ui.is_sizing_pass() && app.ui.sidebar_animation && app.animations_on() && app.system_animations();
 +    #[cfg(target_os = "android")]
 +    let first = if capture { paint_count(ui) } else { 0 };
 +    #[cfg(target_os = "android")]
@@ -102,12 +103,14 @@
 +        }
          let print = current == "print";
          // Stacked rows' spacing between a page's controls, as production's (Browse… over Browse in WordCraft…).
-@@ -209,4 +251,32 @@
+@@ -209,4 +252,36 @@
          });
      });
 +    // Capture only the Back command frame. The editor resumes on the very next frame.
 +    #[cfg(target_os = "android")]
-+    if capture {
++    let closing = ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::unique("android.close_document"))).unwrap_or(false);
++    #[cfg(target_os = "android")]
++    if capture && (!app.ui.backstage || closing) {
 +        let layer = ui.layer_id();
 +        let rail_end = split.get();
 +        let (shapes, panel) = ctx.graphics(|g| {
@@ -126,21 +129,23 @@
 +            (shapes, panel)
 +        });
 +        if !shapes.is_empty() {
-+            app.backstage_state.departure = Some(Departure {
++            let frame = Departure {
 +                start: ctx.input(|i| i.time), shapes, panel,
 +                direction: if ui.layout().prefer_right_to_left() { 1.0 } else { -1.0 },
-+            });
++            };
++            if closing { app.backstage_state.close_frame = Some(frame); }
++            else { app.backstage_state.departure = Some(frame); }
 +            ctx.request_repaint();
 +        }
 +    }
      if choice.about.get() {
          let _ = crate::dialogs::open(app, "about", &json!({}));
-@@ -220,4 +290,80 @@
+@@ -220,4 +295,81 @@
  }
  
 +#[cfg(target_os = "android")]
 +pub(crate) struct Departure {
-+    start: f64,
++    pub(crate) start: f64,
 +    panel: Option<usize>,
 +    direction: f32,
 +    shapes: Vec<(egui::Rect, egui::Shape)>,
@@ -184,8 +189,9 @@
 +#[cfg(target_os = "android")]
 +impl BackstageState {
 +    pub(crate) fn paint_departure(&mut self, ui: &Ui) {
-+        let Some(frame) = &self.departure else { return };
++        let Some(frame) = &mut self.departure else { return };
 +        let now = ui.ctx().input(|i| i.time);
++        if frame.start < 0.0 { frame.start = now - 0.001; }
 +        let t = ((now - frame.start) / 0.18).clamp(0.0, 1.0) as f32;
 +        if t >= 1.0 {
 +            self.departure = None;
