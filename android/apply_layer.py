@@ -192,6 +192,7 @@ edit_android(java, anchor, """                getWindow().takeSurface(null);
                 if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(true);
                 getWindow().getDecorView().getViewTreeObserver().addOnGlobalLayoutListener(
                         () -> fitSystemBars(content));
+                applyBarTheme("dark".equals(systemTheme()));
                 content.requestApplyInsets();
 """ + anchor)
 # Keep Android's focus/IME logic. Remove only the old forced immersive flags.
@@ -204,6 +205,32 @@ anchor = "    @Override public void onWindowFocusChanged(boolean focused) {"
 edit_android(java, anchor, """    private final int[] contentOrigin = new int[2];
     private final int[] documentOrigin = new int[2];
     private int lastInsetLog = -1;
+
+    public void setBarTheme(boolean dark) {
+        runOnUiThread(() -> applyBarTheme(dark));
+    }
+
+    @SuppressWarnings("deprecation")
+    private void applyBarTheme(boolean dark) {
+        int color = dark ? 0xff202020 : 0xfff5f5f5;
+        android.view.Window window = getWindow();
+        window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+        window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS);
+        window.setStatusBarColor(color);
+        // Edge-to-edge devices draw transparent bars over the inset padding.
+        if (ime != null) ime.setBackgroundColor(color);
+        window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(color));
+        if (Build.VERSION.SDK_INT >= 30) {
+            android.view.WindowInsetsController c = window.getInsetsController();
+            int mask = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS;
+            if (c != null) c.setSystemBarsAppearance(dark ? 0 : mask, mask);
+        } else {
+            View v = window.getDecorView();
+            int mask = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            int flags = v.getSystemUiVisibility();
+            v.setSystemUiVisibility(dark ? flags & ~mask : flags | mask);
+        }
+    }
 
     private void fitSystemBars(ViewGroup content) {
         if (ime == null || content.getWidth() == 0) return;
@@ -236,7 +263,7 @@ edit_android(java, anchor, """    private final int[] contentOrigin = new int[2]
         int stamp = java.util.Arrays.hashCode(new int[]{documentOrigin[0],documentOrigin[1],nativeView.getWidth(),nativeView.getHeight(),top});
         if (stamp != lastInsetLog) {
             lastInsetLog = stamp;
-            Log.i(TAG, "Beta surface: multi=" + isInMultiWindowMode() + " barsTop=" + top
+            Log.i(TAG, "Android surface: multi=" + isInMultiWindowMode() + " barsTop=" + top
                     + " x=" + documentOrigin[0] + " y=" + documentOrigin[1]
                     + " size=" + nativeView.getWidth() + "x" + nativeView.getHeight());
         }
@@ -1070,16 +1097,21 @@ edit_android(host, '''                                    tap = Some(*pos);
                                     }
                                     t.tapped = true;''')
 
-# Keep experimental installs separate, including provider authorities and document paths.
-for target in [manifest, provider.with_name("CraftExport.java"), java]:
-    data = target.read_text(encoding="utf-8")
-    data = data.replace("ai.storyteller.wordcraft.android", "ai.storyteller.wordcraft.android.beta")
-    data = data.replace('android:label="WordCraft"', 'android:label="WordCraft Beta"')
-    data = data.replace('Documents/WordCraft', 'Documents/WordCraftBeta').replace(', "WordCraft");', ', "WordCraftBeta");')
-    target.write_text(data, encoding="utf-8")
-
-host_path = Path(host)
-host_path.write_text(host_path.read_text(encoding="utf-8").replace("Documents/WordCraft", "Documents/WordCraftBeta"), encoding="utf-8")
-
 # A coalesced up outside the tap radius must not choose a different row.
 edit_android(host, "Mode::Pending if ended => {", "Mode::Pending if ended && pos.distance(g.start) <= SLOP => {")
+
+# Keep the system caption and all four insets unchanged when switching themes.
+edit_android(host, "    last_theme: String,", """    last_bar_dark: Option<bool>,
+    last_theme: String,""")
+edit_android(host, "                last_theme: String::new(),", """                last_bar_dark: None,
+                last_theme: String::new(),""")
+anchor = "        self.word.ui(ui);"
+edit_android(host, anchor, anchor + """
+        let dark = ui.visuals().dark_mode;
+        if self.last_bar_dark != Some(dark) {
+            self.last_bar_dark = Some(dark);
+            let _ = with_activity(&self.android, |env, activity| {
+                env.call_method(activity, "setBarTheme", "(Z)V", &[JValue::Bool(u8::from(dark))])?;
+                Ok(())
+            });
+        }""")

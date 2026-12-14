@@ -1,7 +1,7 @@
-name: WordCraft Beta
+name: WordCraft Android
 on:
   push:
-    branches: [beta-window]
+    branches: [android-integrated]
 permissions:
   contents: read
 env:
@@ -79,6 +79,11 @@ jobs:
           rustc --version
           echo "NDK and Rust toolchain cache hit: ${{ steps.toolcache.outputs.cache-hit == 'true' }}" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Test touch momentum
+        run: |
+          rustc --edition 2024 --test port/android/inertia.rs -o "$RUNNER_TEMP/test-inertia"
+          "$RUNNER_TEMP/test-inertia"
+
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src
@@ -131,10 +136,6 @@ jobs:
             ${{ steps.tools.outputs.ndk }}
             ${{ steps.tools.outputs.rustdir }}
 
-      - name: Test touch momentum
-        run: |
-          rustc --edition 2024 --test port/android/inertia.rs -o "$RUNNER_TEMP/test-inertia"
-          "$RUNNER_TEMP/test-inertia"
       - name: Build native library (Rust)
         working-directory: src
         run: |
@@ -240,13 +241,13 @@ jobs:
           printf '%s' "${SIGNING#*:}" > "$keydir/password"
           unset SIGNING
           tool="$ANDROID_HOME/build-tools/35.0.0/apksigner"
-          apk="WordCraft-Beta-${GITHUB_RUN_NUMBER}-arm64-v8a.apk"
+          apk="WordCraft-Android-${GITHUB_RUN_NUMBER}-arm64-v8a.apk"
           "$tool" sign --ks "$keydir/key.p12" --ks-key-alias wordcraft --ks-pass "file:$keydir/password" --out "$apk" aligned.bin
           "$tool" verify --verbose --print-certs "$apk" | tee verify.txt
           grep -Fxi 'Signer #1 certificate SHA-256 digest: f667129add61aec16671607c8ded46006523f583b7727e29622c20ce4cc64ad0' verify.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: WordCraft-Beta-${{ github.run_number }}
-          path: WordCraft-Beta-*.apk
+          name: WordCraft-Android-${{ github.run_number }}
+          path: WordCraft-Android-*.apk
           if-no-files-found: error
           retention-days: 14
