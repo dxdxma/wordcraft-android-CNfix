@@ -501,7 +501,12 @@ edit_android(host, "                ime_wanted: false,\n", "")
 edit_android(host, "The on-screen keyboard is wanted by the app; and the theme last written", "The theme last written")
 anchor = '        let page = ctx.data(|d| d.get_temp::<Option<(egui::Rect, bool)>>(egui::Id::new("android.page_rect"))).flatten();'
 edit_android(host, anchor, """        // A covered canvas can retain last frame's rectangle while Options or a dialog is open.
-        let page = if self.word.ui.backstage || !self.word.dialog_host_mut().is_empty() {
+        let page = if !self.word.dialog_host_mut().is_empty() {
+            None
+        } else if self.word.ui.backstage && self.word.ui.backstage_page == "options" {
+            ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("android.options_rect")))
+                .map(|rect| (rect, false))
+        } else if self.word.ui.backstage {
             None
         } else {
             ctx.data(|d| d.get_temp::<Option<(egui::Rect, bool)>>(egui::Id::unique("android.page_rect"))).flatten()
@@ -517,8 +522,14 @@ edit_android(home, anchor, """fn protect_font_field(ui: &Ui, app: &mut WordApp, 
         (i.pointer.primary_pressed() || (i.pointer.any_click() && i.pointer.button_released(egui::PointerButton::Primary)))
             && i.pointer.interact_pos().is_some_and(|pos| field.rect.contains(pos))
     });
-    if hit && !app.ui.backstage && app.dialog_host.is_empty() {
+    if hit && !app.ui.backstage && app.dialog_host.is_empty() && field.enabled()
+        && ctx.input(|i| i.pointer.interact_pos()).is_some_and(|p|
+            ctx.layer_id_at(p) == Some(ui.layer_id()) && p.x < field.rect.right() - field.rect.height()) {
         app.canvas.cancel_focus_page();
+        if !craft::ui::runtime::focus::has(ctx, field.id) {
+            craft::ui::runtime::focus::request(ctx, craft::ui::runtime::focus::FocusTarget::Id(field.id));
+        }
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("android.font_editor"), field.id));
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("android.font_field_press"), true));
         ctx.request_repaint();
     }
@@ -532,3 +543,21 @@ edit_android(ui_src + "app/input.rs", anchor, """        if ctx.data_mut(|d| d.r
             return;
         }
 """ + anchor)
+
+# Use the visible Options body, independent of whether a document has ever been opened.
+anchor = "    let current = if PANES.contains(&app.ui.options_pane.as_str())"
+edit_android(ui_src + "options.rs", anchor, """    if !ui.is_sizing_pass() {
+        let rect = ui.available_rect_before_wrap().intersect(ui.clip_rect());
+        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("android.options_rect"), rect));
+    }
+""" + anchor)
+anchor = "    app.chrome.search = open;"
+edit_android(ui_src + "chrome/search.rs", anchor, """    if app.chrome.search && !open {
+        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("android.search_closed"), true));
+    }
+""" + anchor)
+anchor = "                    imm.hideSoftInputFromWindow(ime.getWindowToken(), 0);"
+edit_android(java, anchor, anchor + """
+                    if (Build.VERSION.SDK_INT >= 30 && ime.getWindowInsetsController() != null) {
+                        ime.getWindowInsetsController().hide(android.view.WindowInsets.Type.ime());
+                    }""")

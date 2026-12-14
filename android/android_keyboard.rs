@@ -37,6 +37,9 @@ impl egui::Plugin for Keyboard {
             let tap = i.pointer.button_released(egui::PointerButton::Primary) && i.pointer.any_click();
             (i.time, i.focused, i.pointer.primary_pressed(), if tap { i.pointer.interact_pos() } else { None })
         });
+        let font_editor = ctx.data(|d| d.get_temp::<Id>(Id::unique("android.font_editor")));
+        ctx.data_mut(|d| d.remove::<Id>(Id::unique("android.font_editor")));
+        let search_closed = ctx.data_mut(|d| d.remove_temp::<bool>(Id::unique("android.search_closed"))).unwrap_or(false);
         if !focused {
             self.pending = None;
             self.requested = false;
@@ -56,7 +59,12 @@ impl egui::Plugin for Keyboard {
         let page_tap = page.editable && (page.tapped ||
             click.is_some_and(|pos| page.rect.is_some_and(|r| r.contains(pos))
                 && ctx.layer_id_at(pos).is_none_or(|layer| layer.order == egui::Order::Background)));
-        if field_tap || page_tap {
+        let font_tap = font_editor.is_some_and(|id| click.is_some() && ctx.memory(|m| m.focused() == Some(id)));
+        if search_closed && !field_tap && !font_tap {
+            self.pending = None;
+            show_keyboard(&self.app, false);
+            self.requested = false;
+        } else if field_tap || font_tap || page_tap {
             // Re-tapping a focused field must work even after the user hid the IME.
             self.pending = None;
             show_keyboard(&self.app, true);
@@ -64,8 +72,8 @@ impl egui::Plugin for Keyboard {
         } else if self.pending.is_some_and(|(_, until)| now < until) {
             ctx.request_repaint_after(std::time::Duration::from_millis(16));
         } else {
-            self.pending = None;
-            if self.requested && field.is_none() && !page.editable {
+            let outside = self.pending.take().is_some();
+            if self.requested && (outside || (field.is_none() && !page.editable)) {
                 show_keyboard(&self.app, false);
                 self.requested = false;
             }
