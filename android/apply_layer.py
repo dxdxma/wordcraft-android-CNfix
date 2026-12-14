@@ -880,3 +880,34 @@ edit_android(java, anchor, """File recoveryRoot = new File(getFilesDir(), "confi
                       }
                       text.append("Recovery snapshots: ").append(records == null ? "unavailable" : String.valueOf(snapshots)).append((char)10);
                       """ + anchor)
+
+# Only the worker inventory confirms a completed snapshot. A slot ID alone
+# is assigned when queuing the write, before any bytes have reached disk.
+anchor = "    pub fn recovery_ready(&self) -> bool {"
+edit_android("crates/engine/src/recovery.rs", anchor, """    pub fn android_recovery_status(&self) -> String {
+        let Some(r) = &self.recovery else { return "自动恢复未启动".into() };
+        if self.password.is_some() { return "当前文档已加密，不生成恢复副本".into(); }
+        if r.error.is_some() { return "自动恢复遇到错误，请先手动保存文档".into(); }
+        if !r.ready { return "正在检查恢复副本…".into(); }
+        if !self.dirty { return "自动恢复已就绪，当前文档没有未保存的改动".into(); }
+        let slot = &self.recovery_slot;
+        if let Some(copy) = r.documents.iter().find(|d| Some(&d.id) == slot.id.as_ref()) {
+            let state = if r.busy || slot.revision != Some(self.rev()) {
+                "已有恢复副本，最新改动待确认"
+            } else {
+                "当前文档的恢复副本已写入"
+            };
+            return format!("{state} · {}", copy.saved_at);
+        }
+        if r.busy { return "自动恢复处理中，尚未确认写入".into(); }
+        "等待生成当前文档的恢复副本".into()
+    }
+
+""" + anchor)
+anchor = '    heading(ui, "Recover documents");'
+edit_android(pages, anchor, anchor + """
+    if app.has_document() {
+        let _ = Text::new(app.session.android_recovery_status()).show(ui);
+    }
+    let _ = Text::new("未加密文档有未保存的改动时，约每 10 秒检查一次。下方只列出可恢复的历史副本。").show(ui);""")
+edit_android(pages, 'Text::new(label("No recovery copies."))', 'Text::new("暂无需要恢复的历史副本")')
