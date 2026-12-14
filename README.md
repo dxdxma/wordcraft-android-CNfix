@@ -1,3 +1,6 @@
+<p align="center"><b>本移植是 Vibe Coding 项目，由 Codex 6.3 编程。</b><br>
+简体中文 · <a href="README.en.md">English</a></p>
+
 <p align="center">
   <img src="assets/app-icon/hicolor/256x256/apps/ai.storyteller.wordcraft.png" width="100" height="100" alt="WordCraft 应用图标">
 </p>
@@ -5,12 +8,11 @@
 <h1 align="center">WordCraft Android 中文优化版</h1>
 
 <p align="center">
-  <b>本项目的 Android 移植与中文优化采用 Vibe Coding（AI 辅助编程）实现。</b><br>
   面向 Android 平板的 WordCraft 社区移植，重点改善中文排版、字体管理、触摸与鼠标编辑体验。
 </p>
 
 <p align="center">
-  <a href="https://github.com/dxdxma/wordcraft-android-CNfix/actions/workflows/android-smoke-build.yml?query=branch%3Aandroid-smoke-build">下载 APK</a> ·
+  <a href="https://github.com/dxdxma/wordcraft-android-CNfix/releases/latest">下载 APK</a> ·
   <a href="#字体管理">字体管理</a> ·
   <a href="https://github.com/dxdxma/wordcraft-android-CNfix/tree/android-smoke-build/android">Android 补丁</a> ·
   <a href="https://github.com/storytold/wordcraft">上游 WordCraft</a>
@@ -22,6 +24,8 @@
 
 ## 下载与安装
 
+在[最新发布页](https://github.com/dxdxma/wordcraft-android-CNfix/releases/latest) 的 **Assets** 中直接下载 ARM64 APK。如需开发版，请按以下步骤操作。
+
 1. 打开 [WordCraft Android 构建列表](https://github.com/dxdxma/wordcraft-android-CNfix/actions/workflows/android-smoke-build.yml?query=branch%3Aandroid-smoke-build)，选择最近一次带绿色对勾的构建。
 2. 登录 GitHub，在页面底部的 **Artifacts** 下载 `WordCraft-Android-编号`，解压后安装 `WordCraft-Android-编号-arm64-v8a.apk`。请跳过供签名任务使用的 `signing-input`。
 3. 首次安装时按系统提示允许安装。升级前请保存文档。当前构建使用固定测试签名，同包名、同签名的较新版本可覆盖安装。
@@ -31,7 +35,7 @@
 | 系统与架构 | Android 9（API 28）及以上，ARM64，需支持 OpenGL ES 3.0 |
 | 包名 | `ai.storyteller.wordcraft.android` |
 | 版本 | `build-编号`，对应 GitHub Actions 构建编号 |
-| 下载有效期 | 签名 APK 产物保留 14 天 |
+| Actions 下载有效期 | 签名 APK 产物保留 14 天 |
 
 旧测试包如果签名不同，系统可能拒绝覆盖安装。**卸载前请备份文档、导入字体的原文件和需要保留的数据**，卸载会清除应用私有文件。
 
