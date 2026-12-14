@@ -91,6 +91,39 @@ def adapt_mouse(mod):
                     let old_scale_factor = std::mem::replace(&mut self.last_scale, scale_factor);
                     self.pending_redraw = true;
                     if (scale_factor - old_scale_factor).abs() > f64::EPSILON {""")
+    # NativeActivity's input queue receives window pixels. Android reports the
+    # actual position of its content view, a sibling matching our SurfaceView.
+    text = insert_once(text, "    pending_redraw: bool,", "    system_gesture: bool,\n")
+    text = insert_once(text, "            pending_redraw: false,", "            system_gesture: false,\n")
+    text = insert_once(text, "                let mods = input_state::modifiers(motion_event.meta_state().0, None);", """
+                let bounds = android_app.content_rect();
+                let (left, top) = (bounds.left as f32, bounds.top as f32);
+                let outside = bounds.right > bounds.left && bounds.bottom > bounds.top &&
+                    motion_event.pointers().next().is_some_and(|p| {
+                        p.x() < left || p.y() < top ||
+                        p.x() >= bounds.right as f32 || p.y() >= bounds.bottom as f32
+                    });
+                let action = motion_event.action();
+                if action == MotionAction::Down {
+                    self.system_gesture = outside;
+                }
+                if self.system_gesture {
+                    if matches!(action, MotionAction::Up | MotionAction::Cancel) {
+                        self.system_gesture = false;
+                    }
+                    return InputStatus::Unhandled;
+                }
+                if outside && matches!(action, MotionAction::HoverMove | MotionAction::HoverEnter | MotionAction::Scroll) {
+                    return InputStatus::Unhandled;
+                }
+""")
+    for old, new in [
+        ("x: pointer.x() as _, y: pointer.y() as _", "x: (pointer.x() - left) as _, y: (pointer.y() - top) as _"),
+        ("(p.x() as f64, p.y() as f64)", "((p.x() - left) as f64, (p.y() - top) as f64)"),
+    ]:
+        if text.count(old) != 1:
+            raise RuntimeError(f"Review physical pointer coordinates: {old}")
+        text = text.replace(old, new)
     mod.write_text(text)
 
 # Inject before the driver's existing vendoring and workspace registration.
@@ -143,27 +176,73 @@ java = provider.with_name("WordCraftActivity.java")
 # Huawei freeform windows need the system caption while the editor has focus.
 anchor = f'<activity android:name="{activity}"'
 edit_android(manifest, anchor, anchor + ' android:resizeableActivity="true"')
-edit_android(java, """        if (focused) {
-            getWindow().getDecorView().setSystemUiVisibility(""", """        if (focused) updateWindowChrome(isInMultiWindowMode());
-    }
+# Android owns the window decorations. The native renderer gets only the child surface.
+anchor = "ime = new ImeLayout(this);"
+edit_android(java, anchor, anchor + """
+                android.view.SurfaceView document = new android.view.SurfaceView(this);
+                document.setFocusable(false);
+                document.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                document.getHolder().setFormat(android.graphics.PixelFormat.OPAQUE);
+                document.getHolder().addCallback(this);
+                ime.addView(document, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));""")
+anchor = '                Log.i(TAG, "input layout installed; focused=" + ime.hasFocus());'
+edit_android(java, anchor, """                getWindow().takeSurface(null);
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+                if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(true);
+                getWindow().getDecorView().getViewTreeObserver().addOnGlobalLayoutListener(
+                        () -> fitSystemBars(content));
+                content.requestApplyInsets();
+""" + anchor)
+# Keep Android's focus/IME logic. Remove only the old forced immersive flags.
+activity_text = java.read_text(encoding="utf-8")
+start = activity_text.index("        if (focused) {\n            getWindow().getDecorView().setSystemUiVisibility(")
+last_flag = "View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);"
+end = activity_text.index("\n        }", activity_text.index(last_flag, start)) + len("\n        }")
+java.write_text(activity_text[:start] + activity_text[end:],encoding="utf-8")
+anchor = "    @Override public void onWindowFocusChanged(boolean focused) {"
+edit_android(java, anchor, """    private final int[] contentOrigin = new int[2];
+    private final int[] documentOrigin = new int[2];
+    private int lastInsetLog = -1;
 
-    @Override public void onMultiWindowModeChanged(boolean multi, android.content.res.Configuration config) {
-        super.onMultiWindowModeChanged(multi, config);
-        updateWindowChrome(multi);
-    }
-
-    private void updateWindowChrome(boolean multi) {
-        View decor = getWindow().getDecorView();
-        if (multi) {
-            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
-            decor.setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
-            if (android.os.Build.VERSION.SDK_INT >= 30) {
-                android.view.WindowInsetsController controller = getWindow().getInsetsController();
-                if (controller != null) controller.show(android.view.WindowInsets.Type.systemBars());
-            }
-            decor.requestApplyInsets();
+    private void fitSystemBars(ViewGroup content) {
+        if (ime == null || content.getWidth() == 0) return;
+        android.view.WindowInsets insets = content.getRootWindowInsets();
+        if (insets == null) return;
+        int top, left, right, bottom;
+        if (Build.VERSION.SDK_INT >= 30) {
+            android.graphics.Insets bars = insets.getInsets(android.view.WindowInsets.Type.systemBars()
+                    | android.view.WindowInsets.Type.displayCutout());
+            top = bars.top; left = bars.left; right = bars.right; bottom = bars.bottom;
         } else {
-            getWindow().getDecorView().setSystemUiVisibility(""")
+            top = insets.getSystemWindowInsetTop();
+            left = insets.getSystemWindowInsetLeft();
+            right = insets.getSystemWindowInsetRight();
+            bottom = insets.getSystemWindowInsetBottom();
+        }
+        // Subtract space the window manager has already reserved. The content
+        // parent is outside the padded IME wrapper, so padding cannot feed back.
+        content.getLocationInWindow(contentOrigin);
+        View decor = getWindow().getDecorView();
+        int x = Math.max(0, left - contentOrigin[0]);
+        int y = Math.max(0, top - contentOrigin[1]);
+        int r = Math.max(0, right - (decor.getWidth() - contentOrigin[0] - content.getWidth()));
+        int b = Math.max(0, bottom - (decor.getHeight() - contentOrigin[1] - content.getHeight()));
+        if (ime.getPaddingLeft()!=x || ime.getPaddingTop()!=y || ime.getPaddingRight()!=r || ime.getPaddingBottom()!=b) {
+            ime.setPadding(x,y,r,b);
+            return;
+        }
+        nativeView.getLocationInWindow(documentOrigin);
+        int stamp = java.util.Arrays.hashCode(new int[]{documentOrigin[0],documentOrigin[1],nativeView.getWidth(),nativeView.getHeight(),top});
+        if (stamp != lastInsetLog) {
+            lastInsetLog = stamp;
+            Log.i(TAG, "Beta surface: multi=" + isInMultiWindowMode() + " barsTop=" + top
+                    + " x=" + documentOrigin[0] + " y=" + documentOrigin[1]
+                    + " size=" + nativeView.getWidth() + "x" + nativeView.getHeight());
+        }
+    }
+
+""" + anchor)
 
 # Use a separate queue: opening a font must never replace the active document.
 font_types = ["font/ttf", "font/otf", "application/x-font-ttf", "application/x-font-otf",
@@ -911,3 +990,14 @@ edit_android(pages, anchor, anchor + """
     }
     let _ = Text::new("未加密文档有未保存的改动时，约每 10 秒检查一次。下方只列出可恢复的历史副本。").show(ui);""")
 edit_android(pages, 'Text::new(label("No recovery copies."))', 'Text::new("暂无需要恢复的历史副本")')
+
+# Keep experimental installs separate, including provider authorities and document paths.
+for target in [manifest, provider.with_name("CraftExport.java"), java]:
+    data = target.read_text(encoding="utf-8")
+    data = data.replace("ai.storyteller.wordcraft.android", "ai.storyteller.wordcraft.android.beta")
+    data = data.replace('android:label="WordCraft"', 'android:label="WordCraft Beta"')
+    data = data.replace('Documents/WordCraft', 'Documents/WordCraftBeta').replace(', "WordCraft");', ', "WordCraftBeta");')
+    target.write_text(data, encoding="utf-8")
+
+host_path = Path(host)
+host_path.write_text(host_path.read_text(encoding="utf-8").replace("Documents/WordCraft", "Documents/WordCraftBeta"), encoding="utf-8")

@@ -1,7 +1,7 @@
-name: WordCraft Android
+name: WordCraft Beta
 on:
   push:
-    branches: [android-smoke-build]
+    branches: [beta-window]
 permissions:
   contents: read
 env:
@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: storytold/wordcraft
-          ref: main
+          ref: a1b25731430d8d0fcec483b4a86e2e024c0bce0d
           path: src
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -236,13 +236,13 @@ jobs:
           printf '%s' "${SIGNING#*:}" > "$keydir/password"
           unset SIGNING
           tool="$ANDROID_HOME/build-tools/35.0.0/apksigner"
-          apk="WordCraft-Android-${GITHUB_RUN_NUMBER}-arm64-v8a.apk"
+          apk="WordCraft-Beta-${GITHUB_RUN_NUMBER}-arm64-v8a.apk"
           "$tool" sign --ks "$keydir/key.p12" --ks-key-alias wordcraft --ks-pass "file:$keydir/password" --out "$apk" aligned.bin
           "$tool" verify --verbose --print-certs "$apk" | tee verify.txt
           grep -Fxi 'Signer #1 certificate SHA-256 digest: f667129add61aec16671607c8ded46006523f583b7727e29622c20ce4cc64ad0' verify.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: WordCraft-Android-${{ github.run_number }}
-          path: WordCraft-Android-*.apk
+          name: WordCraft-Beta-${{ github.run_number }}
+          path: WordCraft-Beta-*.apk
           if-no-files-found: error
           retention-days: 14
