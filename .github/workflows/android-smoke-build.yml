@@ -193,6 +193,9 @@ jobs:
           from pathlib import Path
           with zipfile.ZipFile(sys.argv[1]) as apk:
               library = apk.read("lib/arm64-v8a/libwordcraft_android.so")
+          if "无法锁定恢复副本".encode() not in library or b"recovery copy is in use or cannot be locked" in library:
+              raise SystemExit("APK recovery lock implementation is stale")
+          print("Verified Android recovery lock in APK")
           if b"Android UI font:" not in library:
               raise SystemExit("Missing Android system font adapter")
           for locale in ("zh-hans", "zh-hant"):

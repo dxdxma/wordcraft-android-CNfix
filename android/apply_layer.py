@@ -754,3 +754,129 @@ anchor = '            File from = new File(getFilesDir(), "documents");'
 edit_android(java, anchor, """            if (docTreeUri != null || !allFilesAccess()) return "0";
             // Existing Android/data files retain their paths and recent-document links.
 """ + anchor)
+
+# Android File menu: route swipes only in the content pane, not the navigation rail.
+anchor = "            page_body(ui, app, &current);"
+edit_android(backstage, anchor, """            if !ui.is_sizing_pass() {
+                let rect = ui.available_rect_before_wrap().intersect(ui.clip_rect());
+                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("android.file_body"), rect));
+            }
+""" + anchor)
+anchor = "        } else if self.word.ui.backstage {\n            None\n        } else {"
+edit_android(host, anchor, """        } else if self.word.ui.backstage {
+            if matches!(self.word.ui.backstage_page.as_str(), "open" | "print") {
+                ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("android.file_body"))).map(|r| (r, false))
+            } else { None }
+        } else {""")
+anchor = '    if clicked(&menu_button("About", IconId::new("railAbout")).id_salt("backstage-about").show(ui)) {'
+edit_android(backstage, anchor, """    if clicked(&menu_button("导出日志", IconId::new("railExport")).id_salt("android-log").show(ui)) {
+        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("android.share_log"), true));
+    }
+""" + anchor)
+pages = ui_src + "backstage/pages.rs"
+edit_android(pages, """    #[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]
+    if clicked(&Button::new(label("Browse in WordCraft…")).id_salt("save-as-browse-own").show(ui)) {
+        let _ = app.run("ui.fileBrowser", json!({"purpose": "save"}));
+    }""", "    // AndroidFiles handles both requests through the same system picker.")
+edit_android(pages, 'label("Save a copy in another format. Printing goes through a PDF you can print from any viewer.")',
+             '"选择格式，通过系统分享导出的副本。"')
+
+provider.with_name("CraftExport.java").write_bytes(Path(__file__).with_name("CraftExport.java").read_bytes())
+edit_android(manifest, "</application>", """    <provider android:name="ai.storyteller.wordcraft.CraftExport"
+            android:authorities="ai.storyteller.wordcraft.android.exports"
+            android:exported="false" android:grantUriPermissions="true" />
+    </application>""")
+anchor = "    public void shareLog() {"
+edit_android(java, anchor, """    public void deliverExport(String path, boolean print) {
+        CraftExport.deliver(this, path, print);
+    }
+
+""" + anchor)
+anchor = "        open_links(ui.ctx(), &self.android);"
+edit_android(host, anchor, """        if ui.ctx().data_mut(|d| d.remove_temp::<bool>(egui::Id::new("android.share_log"))).unwrap_or(false) {
+            let _ = with_activity(&self.android, |env, activity| {
+                env.call_method(activity, "shareLog", "()V", &[])?;
+                Ok(())
+            });
+        }
+        if let Some((path, print)) = ui.ctx().data_mut(|d| d.remove_temp::<(String, bool)>(egui::Id::new("android.deliver"))) {
+            let _ = with_activity(&self.android, |env, activity| {
+                let path = env.new_string(path)?;
+                env.call_method(activity, "deliverExport", "(Ljava/lang/String;Z)V",
+                    &[JValue::from(&path), JValue::Bool(u8::from(print))])?;
+                Ok(())
+            });
+        }
+""" + anchor)
+printing = ui_src + "print_page.rs"
+anchor = "pub(crate) fn print_requested(app: &mut WordApp, _ctx: &egui::Context) {"
+edit_android(printing, anchor, anchor + """
+    if app.services.print.is_none() {
+        android_output(app, _ctx, None);
+        return;
+    }""")
+anchor = '    if can_print && clicked(&Button::new(tl!("Print")).variant(Variant::PRIMARY).enabled(ready).id_salt("print").show(ui)) {'
+edit_android(printing, anchor, """    if !can_print && clicked(&Button::new(tl!("Print")).variant(Variant::PRIMARY).id_salt("android-print").show(ui)) {
+        android_output(app, ui.ctx(), None);
+    }
+""" + anchor)
+edit_android(printing, "            app.export_dialog(ext);", """            if app.ui.backstage_page == "export" {
+                android_output(app, ui.ctx(), Some(ext));
+            } else {
+                app.export_dialog(ext);
+            }""")
+anchor = '        if clicked(&Button::new(tl!("Browse in WordCraft…")).id_salt("browse").sizing(Sizing::FillWidth).align(HAlign::Start).show(ui)) {'
+edit_android(printing, anchor, anchor.replace("if clicked", 'if app.ui.backstage_page != "export" && clicked'))
+anchor = "pub fn export_formats(app: &mut WordApp, ui: &mut Ui) {"
+edit_android(printing, anchor, r"""fn android_output(app: &mut WordApp, ctx: &egui::Context, format: Option<&str>) {
+    use crate::file_dialogs::AfterPick;
+    let result = (|| -> Result<String, String> {
+        let root = std::path::PathBuf::from(std::env::var_os("XDG_CACHE_HOME").ok_or("无法访问应用缓存")?).join("outgoing");
+        let now = std::time::SystemTime::now();
+        std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+        if let Ok(entries) = std::fs::read_dir(&root) {
+            for entry in entries.flatten() {
+                if entry.file_name().to_string_lossy().parse::<u128>().is_ok()
+                    && entry.file_type().is_ok_and(|t| t.is_dir())
+                    && entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age.as_secs() > 86400) {
+                    let _ = std::fs::remove_dir_all(entry.path());
+                }
+            }
+        }
+        let dir = root.join(now.duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos().to_string());
+        std::fs::create_dir(&dir).map_err(|e| e.to_string())?;
+        let stem: String = app.title_stem().chars().filter(|c| !c.is_control() && !matches!(*c, '/' | '\\')).take(56).collect();
+        let stem = if stem.is_empty() { "WordCraft" } else { stem.as_str() };
+        let ext = export_file_ext(format.unwrap_or("pdf"));
+        let path = dir.join(format!("{stem}.{ext}")).to_string_lossy().into_owned();
+        let after = match format {
+            Some(ext) => AfterPick::Export { ext: ext.to_string() },
+            None => AfterPick::PrintPdf { settings: app.print.settings.params() },
+        };
+        app.finish_pick(after, Some(path.clone()))?;
+        if !std::path::Path::new(&path).is_file() { return Err("未生成导出文件".into()); }
+        Ok(path)
+    })();
+    match result {
+        Ok(path) => {
+            app.export_error.clear();
+            ctx.data_mut(|d| d.insert_temp(egui::Id::new("android.deliver"), (path, format.is_none())));
+        }
+        Err(e) => app.export_error = e,
+    }
+}
+
+""" + anchor)
+
+# Record only counts, never document names or the recovery contents.
+anchor = '                      Process process = Runtime.getRuntime().exec(new String[] {"logcat"'.lstrip()
+edit_android(java, anchor, """File recoveryRoot = new File(getFilesDir(), "config/recovery");
+                      File[] records = recoveryRoot.listFiles();
+                      int snapshots = 0;
+                      if (records != null) for (File record : records) {
+                          String[] names = record.list();
+                          if (names != null) for (String name : names)
+                              if (name.startsWith("snapshot-") && name.endsWith(".json")) snapshots++;
+                      }
+                      text.append("Recovery snapshots: ").append(records == null ? "unavailable" : String.valueOf(snapshots)).append((char)10);
+                      """ + anchor)
