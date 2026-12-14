@@ -911,3 +911,69 @@ edit_android(pages, anchor, anchor + """
     }
     let _ = Text::new("未加密文档有未保存的改动时，约每 10 秒检查一次。下方只列出可恢复的历史副本。").show(ui);""")
 edit_android(pages, 'Text::new(label("No recovery copies."))', 'Text::new("暂无需要恢复的历史副本")')
+
+# Only document swipes acquire momentum. Options and file lists keep their own scrolling.
+Path(host).with_name("inertia.rs").write_bytes(Path(__file__).with_name("inertia.rs").read_bytes())
+edit_android(host, "mod font_batch;", "mod font_batch;\nmod inertia;")
+edit_android(host, "struct Touch {", """struct Touch {
+    motion: inertia::Motion,
+    coast_at: Option<egui::Pos2>,
+    braking: bool,""")
+anchor = "        let t = &mut self.touch;"
+edit_android(host, anchor, """        let document = !self.word.ui.backstage && raw.focused && page.is_some();
+""" + anchor)
+anchor = "        for event in std::mem::take(&mut raw.events) {"
+edit_android(host, anchor, """        if t.motion.moving() {
+            let pressed = raw.events.iter().any(|e| matches!(e,
+                egui::Event::Touch { phase: egui::TouchPhase::Start, .. }));
+            let other_input = raw.events.iter().any(|e| matches!(e,
+                egui::Event::Key { .. } | egui::Event::Text(_) | egui::Event::MouseWheel { .. }
+                | egui::Event::PointerButton { pressed: true, .. } | egui::Event::PointerMoved(_)));
+            let anchor = t.coast_at.filter(|p| document && page.is_some_and(|(r,_)| r.contains(*p)));
+            if pressed || other_input || anchor.is_none() || t.fingers != 0 {
+                t.motion = Default::default();
+                t.braking = pressed && document;
+                t.coast_at = None;
+                out.push(egui::Event::PointerGone);
+            } else if let Some(pos) = anchor {
+                let (x, y) = t.motion.step(now);
+                if x != 0.0 || y != 0.0 {
+                    out.push(egui::Event::PointerMoved(pos));
+                    out.push(wheel(egui::vec2(x, y), egui::TouchPhase::Move, modifiers));
+                }
+                if t.motion.moving() {
+                    ctx.request_repaint();
+                } else {
+                    t.coast_at = None;
+                    out.push(egui::Event::PointerGone);
+                }
+            }
+        }
+""" + anchor)
+anchor = "                        t.fingers += 1;"
+edit_android(host, anchor, anchor + """
+                        t.motion.begin(now, pos.x, pos.y);
+                        if t.fingers > 1 || !document { t.braking = false; }""")
+anchor = "                                    g.mode = Mode::Scroll;"
+edit_android(host, anchor, anchor + """
+                                    t.braking = false;
+                                    t.motion.record(now, pos.x, pos.y);""")
+anchor = "                                    out.push(wheel(*pos - g.last, egui::TouchPhase::Move, modifiers));"
+edit_android(host, anchor, """                                    if *pos != g.last { t.motion.record(now, pos.x, pos.y); }
+""" + anchor)
+edit_android(host, "                                Mode::Pending if ended => {", """                                Mode::Pending if t.braking => { t.braking = false; }
+                                Mode::Pending if ended => {""")
+anchor = "                                    out.push(wheel(egui::Vec2::ZERO, egui::TouchPhase::End, modifiers));"
+edit_android(host, anchor, """                                    if document {
+                                        // A synthetic End starts the desktop glide too. Own the lift here.
+                                        if ended && t.fingers == 0 && page.is_some_and(|(r,_)| r.contains(g.last)) {
+                                            t.motion.lift(now);
+                                            if t.motion.moving() {
+                                                t.coast_at = Some(g.last);
+                                                ctx.request_repaint();
+                                            }
+                                        }
+                                    } else {
+                                        out.push(wheel(egui::Vec2::ZERO, egui::TouchPhase::End, modifiers));
+                                    }""")
+edit_android(host, "            g.mode = Mode::Select;", "            t.braking = false;\n            g.mode = Mode::Select;")

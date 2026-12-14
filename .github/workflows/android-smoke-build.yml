@@ -1,7 +1,7 @@
 name: WordCraft Android
 on:
   push:
-    branches: [android-smoke-build]
+    branches: [test/android-inertia]
 permissions:
   contents: read
 env:
@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: storytold/wordcraft
-          ref: main
+          ref: a1b25731430d8d0fcec483b4a86e2e024c0bce0d
           path: src
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -78,6 +78,11 @@ jobs:
           rustup default "$RUSTV"
           rustc --version
           echo "NDK and Rust toolchain cache hit: ${{ steps.toolcache.outputs.cache-hit == 'true' }}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Test document momentum
+        run: |
+          rustc --edition 2024 --test port/android/inertia.rs -o "$RUNNER_TEMP/test-inertia"
+          "$RUNNER_TEMP/test-inertia"
 
       - uses: Swatinem/rust-cache@v2
         with:
