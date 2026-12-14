@@ -73,6 +73,19 @@ mod tests {
     }
 
     #[test]
+    fn opposite_flicks_coast_equally_after_leaving_a_short_list() {
+        let distance = |sign: f32| {
+            let mut m = Motion::default();
+            m.begin(0.0, 20.0, 100.0);
+            m.record(0.04, 20.0, 100.0 + sign * 120.0);
+            m.lift(0.05);
+            m.step(0.07).1
+        };
+        assert!(distance(1.0) > 0.0);
+        assert_eq!(distance(-1.0), -distance(1.0));
+    }
+
+    #[test]
     fn paused_slow_and_interrupted_swipes_stop() {
         let mut m = swipe();
         m.lift(0.2);

@@ -529,16 +529,11 @@ edit_android(host, "    ime_wanted: bool,\n", "")
 edit_android(host, "                ime_wanted: false,\n", "")
 edit_android(host, "The on-screen keyboard is wanted by the app; and the theme last written", "The theme last written")
 anchor = '        let page = ctx.data(|d| d.get_temp::<Option<(egui::Rect, bool)>>(egui::Id::new("android.page_rect"))).flatten();'
-edit_android(host, anchor, """        // A covered canvas can retain last frame's rectangle while Options or a dialog is open.
-        let page = if !self.word.dialog_host_mut().is_empty() {
-            None
-        } else if self.word.ui.backstage && self.word.ui.backstage_page == "options" {
-            ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("android.options_rect")))
-                .map(|rect| (rect, false))
-        } else if self.word.ui.backstage {
-            None
-        } else {
+edit_android(host, anchor, """        // Any registered scrolling body, list or popup takes priority over the page behind it.
+        let page = if self.word.dialog_host_mut().is_empty() && !self.word.ui.backstage {
             ctx.data(|d| d.get_temp::<Option<(egui::Rect, bool)>>(egui::Id::unique("android.page_rect"))).flatten()
+        } else {
+            None
         };""")
 
 # A toolbar click may precede the editor's focus registration by one frame.
@@ -573,13 +568,6 @@ edit_android(ui_src + "app/input.rs", anchor, """        if ctx.data_mut(|d| d.r
         }
 """ + anchor)
 
-# Use the visible Options body, independent of whether a document has ever been opened.
-anchor = "    let current = if PANES.contains(&app.ui.options_pane.as_str())"
-edit_android(ui_src + "options.rs", anchor, """    if !ui.is_sizing_pass() {
-        let rect = ui.available_rect_before_wrap().intersect(ui.clip_rect());
-        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("android.options_rect"), rect));
-    }
-""" + anchor)
 anchor = "    app.chrome.search = open;"
 edit_android(ui_src + "chrome/search.rs", anchor, """    if app.chrome.search && !open {
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("android.search_closed"), true));
@@ -756,18 +744,6 @@ edit_android(java, anchor, """            if (docTreeUri != null || !allFilesAcc
 """ + anchor)
 
 # Android File menu: route swipes only in the content pane, not the navigation rail.
-anchor = "            page_body(ui, app, &current);"
-edit_android(backstage, anchor, """            if !ui.is_sizing_pass() {
-                let rect = ui.available_rect_before_wrap().intersect(ui.clip_rect());
-                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("android.file_body"), rect));
-            }
-""" + anchor)
-anchor = "        } else if self.word.ui.backstage {\n            None\n        } else {"
-edit_android(host, anchor, """        } else if self.word.ui.backstage {
-            if matches!(self.word.ui.backstage_page.as_str(), "open" | "print") {
-                ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("android.file_body"))).map(|r| (r, false))
-            } else { None }
-        } else {""")
 anchor = '    if clicked(&menu_button("About", IconId::new("railAbout")).id_salt("backstage-about").show(ui)) {'
 edit_android(backstage, anchor, """    if clicked(&menu_button("导出日志", IconId::new("railExport")).id_salt("android-log").show(ui)) {
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("android.share_log"), true));
@@ -912,15 +888,25 @@ edit_android(pages, anchor, anchor + """
     let _ = Text::new("未加密文档有未保存的改动时，约每 10 秒检查一次。下方只列出可恢复的历史副本。").show(ui);""")
 edit_android(pages, 'Text::new(label("No recovery copies."))', 'Text::new("暂无需要恢复的历史副本")')
 
-# Only document swipes acquire momentum. Options and file lists keep their own scrolling.
+# Resolve the scroll owner once on touch-down. Keep wheel routing at that position through lift.
 Path(host).with_name("inertia.rs").write_bytes(Path(__file__).with_name("inertia.rs").read_bytes())
 edit_android(host, "mod font_batch;", "mod font_batch;\nmod inertia;")
 edit_android(host, "struct Touch {", """struct Touch {
     motion: inertia::Motion,
     coast_at: Option<egui::Pos2>,
+    scroll_owner: Option<egui::Id>,
     braking: bool,""")
 anchor = "        let t = &mut self.touch;"
-edit_android(host, anchor, """        let document = !self.word.ui.backstage && raw.focused && page.is_some();
+edit_android(host, anchor, """        let target_at = |at: egui::Pos2| {
+            let (region, covered) = craft::ui::runtime::wheel::android_scroll_region(ctx, at);
+            if let Some(id) = region {
+                Some((id, false))
+            } else if !covered {
+                page.filter(|(rect, _)| rect.contains(at)).map(|(_, hold)| (egui::Id::new("android.document_scroll"), hold))
+            } else {
+                None
+            }
+        };
 """ + anchor)
 anchor = "        for event in std::mem::take(&mut raw.events) {"
 edit_android(host, anchor, """        if t.motion.moving() {
@@ -929,10 +915,10 @@ edit_android(host, anchor, """        if t.motion.moving() {
             let other_input = raw.events.iter().any(|e| matches!(e,
                 egui::Event::Key { .. } | egui::Event::Text(_) | egui::Event::MouseWheel { .. }
                 | egui::Event::PointerButton { pressed: true, .. } | egui::Event::PointerMoved(_)));
-            let anchor = t.coast_at.filter(|p| document && page.is_some_and(|(r,_)| r.contains(*p)));
+            let anchor = t.coast_at.filter(|p| raw.focused && target_at(*p).is_some_and(|(id,_)| Some(id) == t.scroll_owner));
             if pressed || other_input || anchor.is_none() || t.fingers != 0 {
                 t.motion = Default::default();
-                t.braking = pressed && document;
+                t.braking = pressed && raw.focused;
                 t.coast_at = None;
                 out.push(egui::Event::PointerGone);
             } else if let Some(pos) = anchor {
@@ -953,7 +939,9 @@ edit_android(host, anchor, """        if t.motion.moving() {
 anchor = "                        t.fingers += 1;"
 edit_android(host, anchor, anchor + """
                         t.motion.begin(now, pos.x, pos.y);
-                        if t.fingers > 1 || !document { t.braking = false; }""")
+                        let target = (t.fingers == 1).then(|| target_at(*pos)).flatten();
+                        t.scroll_owner = target.map(|(id,_)| id);
+                        if target.is_none() { t.braking = false; }""")
 anchor = "                                    g.mode = Mode::Scroll;"
 edit_android(host, anchor, anchor + """
                                     t.braking = false;
@@ -964,12 +952,12 @@ edit_android(host, anchor, """                                    if *pos != g.l
 edit_android(host, "                                Mode::Pending if ended => {", """                                Mode::Pending if t.braking => { t.braking = false; }
                                 Mode::Pending if ended => {""")
 anchor = "                                    out.push(wheel(egui::Vec2::ZERO, egui::TouchPhase::End, modifiers));"
-edit_android(host, anchor, """                                    if document {
+edit_android(host, anchor, """                                    if raw.focused {
                                         // A synthetic End starts the desktop glide too. Own the lift here.
-                                        if ended && t.fingers == 0 && page.is_some_and(|(r,_)| r.contains(g.last)) {
+                                        if ended && t.fingers == 0 && target_at(g.start).is_some_and(|(id,_)| Some(id) == t.scroll_owner) {
                                             t.motion.lift(now);
                                             if t.motion.moving() {
-                                                t.coast_at = Some(g.last);
+                                                t.coast_at = Some(g.start);
                                                 ctx.request_repaint();
                                             }
                                         }
@@ -977,3 +965,17 @@ edit_android(host, anchor, """                                    if document {
                                         out.push(wheel(egui::Vec2::ZERO, egui::TouchPhase::End, modifiers));
                                     }""")
 edit_android(host, "            g.mode = Mode::Select;", "            t.braking = false;\n            g.mode = Mode::Select;")
+
+edit_android(host, ".then(|| page.filter(|(rect, _)| rect.contains(*pos)))", ".then_some(target)")
+for before in ("// egui scrolls the area under the pointer: say where the finger is.", "Mode::Scroll => {"):
+    edit_android(host, before + "\n                                    out.push(egui::Event::PointerMoved(*pos));",
+                 before if before.startswith("Mode") else "// Route the full gesture to its initial location.")
+for delta in ("g.start", "g.last"):
+    anchor = "                                    out.push(wheel(*pos - " + delta
+    # The finger may leave a short list. Keep its original viewport under the synthetic wheel.
+    edit_android(host, anchor, "                                    out.push(egui::Event::PointerMoved(g.start));\n" + anchor)
+edit_android(host, '''                                    tap = Some(*pos);
+                                    t.tapped = true;''', '''                                    if t.scroll_owner == Some(egui::Id::new("android.document_scroll")) {
+                                        tap = Some(*pos);
+                                    }
+                                    t.tapped = true;''')

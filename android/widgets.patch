@@ -104,3 +104,25 @@
 +                    }
                  }
                  TrailingItem::Icon { icon, .. } => {
+--- a/crates/ui-contract/src/runtime/wheel.rs
++++ b/crates/ui-contract/src/runtime/wheel.rs
+@@ -356,4 +356,19 @@
+             (gap, ease) => gap.or(ease),
+         }
+     }
++}
++
++/// Hit-test the last completed frame before Android turns a finger drag into wheel input.
++/// Scrollable containers register through this one service, including virtualized popup lists.
++#[cfg(target_os = "android")]
++pub fn android_scroll_region(ctx: &Context, at: Pos2) -> (Option<Id>, bool) {
++    let under = crate::runtime::overlay::layer_under(ctx, at);
++    let owner = PerViewport::<State>::with(ctx, pass::current_viewport(ctx), |state| {
++        state.this.iter().rev()
++            .filter(|t| t.scrolls && t.rect.contains(at))
++            .filter(|t| under.as_ref().is_some_and(|u| u.holds(state.this_layers.get(&t.owner).copied().flatten())))
++            .min_by(|a, b| a.rect.area().total_cmp(&b.rect.area()))
++            .map(|t| t.owner)
++    });
++    (owner, !under.is_some_and(|u| u.holds(None)))
+ }
