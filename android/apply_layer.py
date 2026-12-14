@@ -422,7 +422,12 @@ const SELECTION_SLOP: f32 = 4.0;""")
 anchor = "                                Mode::Pending if pos.distance(g.start) > SLOP => {"
 edit_android(host, anchor, """                                Mode::Select => {
                                     // Remember the entire path, including drags that return to their origin.
-                                    g.dragged_selection |= pos.distance(g.start) > SELECTION_SLOP;
+                                    if !g.dragged_selection && pos.distance(g.start) > SELECTION_SLOP {
+                                        g.dragged_selection = true;
+                                        t.drop_pointer = false;
+                                        out.extend(press(g.start, egui::PointerButton::Primary, modifiers));
+                                        out.push(egui::Event::PointerMoved(*pos));
+                                    }
                                 }
 """ + anchor)
 edit_android(host, "Mode::Select if ended => t.menu_at = Some(*pos),",
@@ -434,6 +439,17 @@ edit_android(host, "                        t.fingers += 1;", """               
                         t.fingers += 1;""")
 edit_android(host, "A held-then-selected text opens its menu (Copy, Highlight…) where it lifted.",
              "Only a stationary hold opens its menu where the finger lifted.")
+
+# A primary press collapses the current selection. Wait for actual drag intent.
+edit_android(host, """            g.mode = Mode::Select;
+            t.drop_pointer = false;
+            out.extend(press(g.start, egui::PointerButton::Primary, modifiers));""",
+             """            g.mode = Mode::Select;
+            t.drop_pointer = true;""")
+edit_android(host, "if pointer_event && t.drop_pointer && t.gesture.as_ref().is_none_or(|g| g.mode != Mode::Select) {",
+             "if pointer_event && t.drop_pointer {")
+edit_android(host, "Held still long enough: press where the finger went down, and let the drag extend the selection.",
+             "Arm selection; a stationary hold must not move the caret before the context menu.")
 
 # Keep the title slot live while the pointer waits for a history repeat.
 edit_android(ui_src + "app/frame.rs", "        if chrome_focus_live {", """        let history_key = egui::Id::new("android.history_hold");
