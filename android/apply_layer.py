@@ -561,3 +561,52 @@ edit_android(java, anchor, anchor + """
                     if (Build.VERSION.SDK_INT >= 30 && ime.getWindowInsetsController() != null) {
                         ime.getWindowInsetsController().hide(android.view.WindowInsets.Type.ime());
                     }""")
+
+# Handle a Back press at the input connection before NativeActivity consumes it.
+anchor = "    private class ImeLayout extends FrameLayout {"
+edit_android(java, anchor, """    private boolean dismissVisibleKeyboard() {
+        if (!wantKeyboard || ime == null || !keyboardVisible()) return false;
+        showKeyboard(false);
+        return true;
+    }
+
+    @Override public void onBackPressed() {
+        if (!dismissVisibleKeyboard()) super.onBackPressed();
+    }
+
+""" + anchor + """
+        private boolean handlingBack;
+
+        @Override public boolean dispatchKeyEventPreIme(KeyEvent event) {
+            if (event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
+                if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                    handlingBack = wantKeyboard && keyboardVisible();
+                }
+                if (handlingBack) {
+                    if (event.getAction() == KeyEvent.ACTION_UP) {
+                        handlingBack = false;
+                        if (!event.isCanceled()) showKeyboard(false);
+                    }
+                    return true;
+                }
+            }
+            return super.dispatchKeyEventPreIme(event);
+        }
+""")
+anchor = "                    return super.performEditorAction(actionCode);"
+edit_android(java, anchor, """                    if (actionCode == EditorInfo.IME_ACTION_DONE) {
+                        showKeyboard(false);
+                        return true;
+                    }
+""" + anchor)
+
+# Keep a single input connection across all editor handoffs.
+edit_android(java, """            } else if (!shown && nativeView != null) {
+                // Last resort: the way the keyboard was always shown (no clipboard strip, but it appears).
+                ime.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
+                nativeView.requestFocus();
+                imm.showSoftInput(nativeView, 0);
+            }""", "            }")
+anchor = "                wantKeyboard = show;"
+edit_android(java, anchor, anchor + """
+                if (show && Build.VERSION.SDK_INT >= 30 && keyboardVisible()) return;""")

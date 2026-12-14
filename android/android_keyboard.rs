@@ -6,11 +6,12 @@ pub(super) struct Keyboard {
     app: AndroidApp,
     pending: Option<(Pos2, f64)>,
     requested: bool,
+    blur_since: Option<f64>,
 }
 
 impl Keyboard {
     pub(super) fn new(app: AndroidApp) -> Self {
-        Self { app, pending: None, requested: false }
+        Self { app, pending: None, requested: false, blur_since: None }
     }
 }
 
@@ -60,7 +61,12 @@ impl egui::Plugin for Keyboard {
             click.is_some_and(|pos| page.rect.is_some_and(|r| r.contains(pos))
                 && ctx.layer_id_at(pos).is_none_or(|layer| layer.order == egui::Order::Background)));
         let font_tap = font_editor.is_some_and(|id| click.is_some() && ctx.memory(|m| m.focused() == Some(id)));
-        if search_closed && !field_tap && !font_tap {
+        // Do not hide between pointer down and the next editor publishing its IME.
+        let holding = ctx.input(|i| i.pointer.button_down(egui::PointerButton::Primary));
+        if field.is_some() || page.editable || holding || click.is_some() {
+            self.blur_since = None;
+        }
+        if search_closed && !field_tap && !font_tap && !page_tap && click.is_none() && !holding {
             self.pending = None;
             show_keyboard(&self.app, false);
             self.requested = false;
@@ -73,7 +79,12 @@ impl egui::Plugin for Keyboard {
             ctx.request_repaint_after(std::time::Duration::from_millis(16));
         } else {
             let outside = self.pending.take().is_some();
-            if self.requested && (outside || (field.is_none() && !page.editable)) {
+            let blurred = self.requested && !holding && field.is_none() && !page.editable;
+            let elapsed = if blurred { now - *self.blur_since.get_or_insert(now) } else { 0.0 };
+            if blurred && elapsed < 0.2 {
+                ctx.request_repaint_after(std::time::Duration::from_millis(30));
+            }
+            if self.requested && (outside || elapsed >= 0.2) {
                 show_keyboard(&self.app, false);
                 self.requested = false;
             }

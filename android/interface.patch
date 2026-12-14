@@ -133,8 +133,8 @@
 +            ctx.request_repaint();
 +        }
 +    }
-     if let Some(id) = choice.page.take() {
-         go_to_page(app, id);
+     if choice.about.get() {
+         let _ = crate::dialogs::open(app, "about", &json!({}));
 @@ -220,4 +290,80 @@
  }
  
