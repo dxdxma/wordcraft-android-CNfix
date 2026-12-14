@@ -104,3 +104,41 @@
 +                    }
                  }
                  TrailingItem::Icon { icon, .. } => {
+--- a/crates/ui-contract/src/runtime/wheel.rs
++++ b/crates/ui-contract/src/runtime/wheel.rs
+@@ -356,4 +356,19 @@
+             (gap, ease) => gap.or(ease),
+         }
+     }
++}
++
++/// Hit-test the last completed frame before Android turns a finger drag into wheel input.
++/// Scrollable containers register through this one service, including virtualized popup lists.
++#[cfg(target_os = "android")]
++pub fn android_scroll_region(ctx: &Context, at: Pos2) -> (Option<Id>, bool) {
++    let under = crate::runtime::overlay::layer_under(ctx, at);
++    let owner = PerViewport::<State>::with(ctx, pass::current_viewport(ctx), |state| {
++        state.this.iter().rev()
++            .filter(|t| t.scrolls && t.rect.contains(at))
++            .filter(|t| under.as_ref().is_some_and(|u| u.holds(state.this_layers.get(&t.owner).copied().flatten())))
++            .min_by(|a, b| a.rect.area().total_cmp(&b.rect.area()))
++            .map(|t| t.owner)
++    });
++    (owner, !under.is_some_and(|u| u.holds(None)))
+ }
+@@ -420,3 +435,9 @@
+     let app_field = wheel_in.is_some() && focus::record(ctx, viewport).host_text;
+     let hover = pass_pointer.hover.or(frame.as_ref().and_then(|frame| frame.pos));
++    #[cfg(target_os = "android")]
++    let touch_at = ctx.data(|d| d.get_temp::<Pos2>(Id::new("android.touch_wheel_at")));
++    #[cfg(target_os = "android")]
++    let hover = touch_at.or(hover);
++    #[cfg(target_os = "android")]
++    let app_field = app_field && touch_at.is_none();
+     // A popup the pointer is over, opened above the focused field's layer, and the canvas a modal keeps open below it
+@@ -533,3 +554,5 @@
+                 let outside_field = pointer_scoped_field_wheel
+                     && state.last.iter().find(|taker| taker.field && Some(taker.owner) == focused).is_some_and(|taker| !taker.rect.contains(at));
++                #[cfg(target_os = "android")]
++                let outside_field = outside_field || touch_at.is_some();
+                 let by_position = by_position || outside_field;
