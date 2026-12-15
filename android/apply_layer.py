@@ -197,8 +197,6 @@ edit_android(java, anchor, """                getWindow().takeSurface(null);
                 }
                 getWindow().getDecorView().getViewTreeObserver().addOnGlobalLayoutListener(
                         () -> fitSystemBars(content));
-                statusDecor = getWindow().getDecorView();
-                statusDecor.getOverlay().add(railStrip);
                 applyBarTheme("dark".equals(systemTheme()));
                 content.requestApplyInsets();
 """ + anchor)
@@ -213,44 +211,11 @@ edit_android(java, anchor, """    private final int[] contentOrigin = new int[2]
     private final int[] documentOrigin = new int[2];
     private int lastInsetLog = -1;
 
-    // Layout owns the inset. File animations only invalidate the strip, never the surface.
-    private volatile View statusDecor;
-    private final java.util.concurrent.atomic.AtomicBoolean railQueued = new java.util.concurrent.atomic.AtomicBoolean();
-    private static final class RailPixels {
-        final int left, right, color;
-        RailPixels(int l, int r, int c) { left = l; right = r; color = c; }
-    }
-    private volatile RailPixels railPixels = new RailPixels(0, 0, 0);
-    private final android.graphics.drawable.Drawable railStrip = new android.graphics.drawable.Drawable() {
-        private final android.graphics.Paint paint = new android.graphics.Paint();
-        @Override public void draw(android.graphics.Canvas canvas) {
-            android.graphics.Rect bounds = getBounds();
-            RailPixels rail = railPixels;
-            int l = Math.max(bounds.left, bounds.left + rail.left);
-            int r = Math.min(bounds.right, bounds.left + rail.right);
-            if (r <= l || bounds.isEmpty()) return;
-            paint.setColor(rail.color);
-            canvas.drawRect(l, bounds.top, r, bounds.bottom, paint);
-        }
-        @Override public void setAlpha(int alpha) {}
-        @Override public void setColorFilter(android.graphics.ColorFilter filter) {}
-        @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
-    };
+    private volatile int statusHeight;
+    public int statusInsetPixels() { return statusHeight; }
 
     public void setBarTheme(boolean dark) {
         runOnUiThread(() -> applyBarTheme(dark));
-    }
-
-    // Keep only the newest frame if Android coalesces multiple animation updates.
-    public void setRailPixels(int left, int right, int color) {
-        railPixels = new RailPixels(left, right, color);
-        View decor = statusDecor;
-        if (decor != null && railQueued.compareAndSet(false, true)) {
-            decor.postOnAnimation(() -> {
-                railQueued.set(false);
-                railStrip.invalidateSelf();
-            });
-        }
     }
 
     @SuppressWarnings("deprecation")
@@ -302,9 +267,8 @@ edit_android(java, anchor, """    private final int[] contentOrigin = new int[2]
                 ? insets.getInsets(android.view.WindowInsets.Type.statusBars()).top : top;
         int caption = Build.VERSION.SDK_INT >= 30
                 ? insets.getInsets(android.view.WindowInsets.Type.captionBar()).top : 0;
-        // Use the same physical origin for File, transition and editor.
-        int y = inset;
-        int stripHeight = isInMultiWindowMode() || caption > 0 ? 0 : Math.min(status, top);
+        int y = isInMultiWindowMode() || caption > 0 || status == 0 ? inset : 0;
+        statusHeight = inset - y;
         int r = Math.max(0, right - (decor.getWidth() - contentOrigin[0] - content.getWidth()));
         int b = Math.max(0, bottom - (decor.getHeight() - contentOrigin[1] - content.getHeight()));
         if (ime.getPaddingLeft()!=x || ime.getPaddingTop()!=y || ime.getPaddingRight()!=r || ime.getPaddingBottom()!=b) {
@@ -312,13 +276,6 @@ edit_android(java, anchor, """    private final int[] contentOrigin = new int[2]
             return;
         }
         nativeView.getLocationInWindow(documentOrigin);
-        int origin = documentOrigin[0];
-        int end = origin + nativeView.getWidth();
-        android.graphics.Rect old = railStrip.getBounds();
-        if (old.left != origin || old.right != end || old.bottom != stripHeight) {
-            railStrip.setBounds(origin, 0, end, stripHeight);
-            railStrip.invalidateSelf();
-        }
         int stamp = java.util.Arrays.hashCode(new int[]{documentOrigin[0],documentOrigin[1],nativeView.getWidth(),nativeView.getHeight(),top});
         if (stamp != lastInsetLog) {
             lastInsetLog = stamp;
@@ -1179,39 +1136,63 @@ edit_android(host, """        // Android's window library says nothing about the
 edit_android(host, "                self.dark = Some(dark);", """                self.dark = Some(dark);
                 ctx.data_mut(|d| d.insert_temp(egui::Id::new("android.system_dark"), dark));""")
 edit_android(host, "    last_theme: String,", """    last_bar: Option<bool>,
-    last_rail: Option<(i32, i32, i32)>,
     last_theme: String,""")
 edit_android(host, "                last_theme: String::new(),", """                last_bar: None,
-                last_rail: None,
                 last_theme: String::new(),""")
 anchor = "        self.word.ui(ui);"
 edit_android(host, anchor, """        let rail_key = egui::Id::new("android.rail_bar");
         if !self.word.ui.backstage {
             ui.ctx().data_mut(|d| d.remove::<(f32, f32, egui::Color32)>(rail_key));
         }
-""" + anchor + """
+        // eframe supplies a full-viewport root, including the space behind Android
+        // icons. Keep one bounded child for ALL WordCraft layout and hit testing.
+        let viewport = ui.ctx().viewport_rect();
+        let safe = ui.ctx().content_rect().intersect(ui.max_rect());
+        if !safe.is_positive() {
+            ui.ctx().request_repaint();
+            return;
+        }
+        {
+            let mut editor = ui.new_child(egui::UiBuilder::new().max_rect(safe).layout(*ui.layout()));
+            editor.set_clip_rect(ui.clip_rect().intersect(safe));
+            self.word.ui(&mut editor);
+        }
         let dark = self.word.ui_is_dark();
         let ctx = ui.ctx();
         // A cached File page may not emit new paint entries on every pass.
         let rail = ctx.data(|d| d.get_temp::<(f32, f32, egui::Color32)>(rail_key));
+        if self.last_bar.is_none() { ctx.request_repaint(); }
+        let mut strip = viewport;
+        strip.max.y = safe.min.y;
+        if strip.is_positive() {
+            let paint = egui::Painter::new(ctx.clone(),
+                egui::LayerId::new(egui::Order::Foreground, egui::Id::new("android.status_background")), strip);
+            paint.rect_filled(strip, 0.0, egui::Color32::from_gray(if dark { 32 } else { 245 }));
+            if let Some((left, right, color)) = rail {
+                strip.min.x = left;
+                strip.max.x = right;
+                paint.rect_filled(strip, 0.0, color);
+            }
+        }
         if self.last_bar != Some(dark) {
             if with_activity(&self.android, |env, activity| {
                 env.call_method(activity, "setBarTheme", "(Z)V", &[JValue::Bool(u8::from(dark))])?;
                 Ok(())
             }).is_some() {
                 self.last_bar = Some(dark);
-                ctx.request_repaint();
-            }
-        }
-        let scale = ctx.pixels_per_point();
-        let pixels = rail.map(|(l, r, c)| ((l * scale).round() as i32, (r * scale).round() as i32,
-            i32::from_be_bytes([255, c.r(), c.g(), c.b()]))).unwrap_or_default();
-        if self.last_rail != Some(pixels) {
-            if with_activity(&self.android, |env, activity| {
-                env.call_method(activity, "setRailPixels", "(III)V", &[JValue::Int(pixels.0),
-                    JValue::Int(pixels.1), JValue::Int(pixels.2)])?;
-                Ok(())
-            }).is_some() {
-                self.last_rail = Some(pixels);
             }
         }""")
+anchor = "        self.filter_touch(ctx, raw);"
+edit_android(host, anchor, """        // Physical Android pixels to egui points. The surface includes the strip,
+        // so touch coordinates need no additional status offset.
+        if let Some(top) = with_activity(&self.android, |env, activity|
+            env.call_method(activity, "statusInsetPixels", "()I", &[])?.i())
+        {
+            let scale = raw.viewports.get(&raw.viewport_id)
+                .and_then(|v| v.native_pixels_per_point)
+                .map_or_else(|| ctx.pixels_per_point(), |p| p * ctx.zoom_factor());
+            let mut safe = raw.safe_area_insets.unwrap_or_default();
+            safe.0.top = top as f32 / scale.max(0.01);
+            raw.safe_area_insets = Some(safe);
+        }
+""" + anchor)
