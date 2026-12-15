@@ -192,6 +192,7 @@ edit_android(java, anchor, """                getWindow().takeSurface(null);
                 if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(true);
                 getWindow().getDecorView().getViewTreeObserver().addOnGlobalLayoutListener(
                         () -> fitSystemBars(content));
+                getWindow().getDecorView().getOverlay().add(railBar);
                 applyBarTheme("dark".equals(systemTheme()));
                 content.requestApplyInsets();
 """ + anchor)
@@ -206,17 +207,34 @@ edit_android(java, anchor, """    private final int[] contentOrigin = new int[2]
     private final int[] documentOrigin = new int[2];
     private int lastInsetLog = -1;
 
-    public void setBarTheme(boolean dark) {
-        runOnUiThread(() -> applyBarTheme(dark));
+    private final android.graphics.drawable.ColorDrawable railBar = new android.graphics.drawable.ColorDrawable();
+    private int railLeft, railRight, statusHeight;
+    private Boolean appliedDark;
+
+    public void setBarTheme(boolean dark, int left, int right, int color) {
+        runOnUiThread(() -> {
+            if (appliedDark == null || appliedDark != dark) applyBarTheme(dark);
+            railLeft = left;
+            railRight = right;
+            railBar.setColor(color);
+            positionRail();
+        });
+    }
+
+    private void positionRail() {
+        int x = documentOrigin[0];
+        railBar.setBounds(x + railLeft, 0, x + railRight, statusHeight);
     }
 
     @SuppressWarnings("deprecation")
     private void applyBarTheme(boolean dark) {
+        appliedDark = dark;
         int color = dark ? 0xff202020 : 0xfff5f5f5;
         android.view.Window window = getWindow();
         window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
         window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS);
-        window.setStatusBarColor(color);
+        window.setStatusBarColor(android.graphics.Color.TRANSPARENT);
+        if (Build.VERSION.SDK_INT >= 29) window.setStatusBarContrastEnforced(false);
         // Edge-to-edge devices draw transparent bars over the inset padding.
         if (ime != null) ime.setBackgroundColor(color);
         window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(color));
@@ -260,6 +278,10 @@ edit_android(java, anchor, """    private final int[] contentOrigin = new int[2]
             return;
         }
         nativeView.getLocationInWindow(documentOrigin);
+        statusHeight = Build.VERSION.SDK_INT >= 30
+                ? insets.getInsets(android.view.WindowInsets.Type.statusBars()).top
+                : (Build.VERSION.SDK_INT >= 24 && isInMultiWindowMode() ? 0 : top);
+        positionRail();
         int stamp = java.util.Arrays.hashCode(new int[]{documentOrigin[0],documentOrigin[1],nativeView.getWidth(),nativeView.getHeight(),top});
         if (stamp != lastInsetLog) {
             lastInsetLog = stamp;
@@ -1100,18 +1122,40 @@ edit_android(host, '''                                    tap = Some(*pos);
 # A coalesced up outside the tap radius must not choose a different row.
 edit_android(host, "Mode::Pending if ended => {", "Mode::Pending if ended && pos.distance(g.start) <= SLOP => {")
 
-# Keep the system caption and all four insets unchanged when switching themes.
-edit_android(host, "    last_theme: String,", """    last_bar_dark: Option<bool>,
+# Resolve System from the startup sample without changing the saved preference.
+edit_android(ui_src + "app.rs", ".mode(self.ui.theme.mode())", """.mode(match self.ui.theme.mode() {
+                craft::theme::ModeChoice::System => match self.ctx.as_ref().and_then(|ctx|
+                    ctx.data(|d| d.get_temp::<bool>(egui::Id::new("android.system_dark")))) {
+                    Some(true) => craft::theme::ModeChoice::Dark,
+                    Some(false) => craft::theme::ModeChoice::Light,
+                    None => craft::theme::ModeChoice::System,
+                },
+                mode => mode,
+            })""")
+edit_android(ui_src + "app.rs", "pub(crate) fn ui_is_dark(&self)", "pub fn ui_is_dark(&self)")
+edit_android(host, "    dark_read: Instant,\n", "")
+edit_android(host, "                dark_read: Instant::now().checked_sub(Duration::from_secs(5)).unwrap_or_else(Instant::now),\n", "")
+edit_android(host, """        // Android's window library says nothing about the system's light/dark choice, so ask the activity
+        // (about once a second, and straight away at start). "Use system setting" then follows it live.
+        if self.dark.is_none() || self.dark_read.elapsed() >= Duration::from_secs(1) {
+            self.dark_read = Instant::now();""", """        if self.dark.is_none() {""")
+edit_android(host, "                self.dark = Some(dark);", """                self.dark = Some(dark);
+                ctx.data_mut(|d| d.insert_temp(egui::Id::new("android.system_dark"), dark));""")
+edit_android(host, "    last_theme: String,", """    last_bar: Option<(bool, i32, i32, i32)>,
     last_theme: String,""")
-edit_android(host, "                last_theme: String::new(),", """                last_bar_dark: None,
+edit_android(host, "                last_theme: String::new(),", """                last_bar: None,
                 last_theme: String::new(),""")
 anchor = "        self.word.ui(ui);"
 edit_android(host, anchor, anchor + """
-        let dark = ui.visuals().dark_mode;
-        if self.last_bar_dark != Some(dark) {
-            self.last_bar_dark = Some(dark);
+        let dark = self.word.ui_is_dark();
+        let (left, right, color) = ui.ctx().data_mut(|d|
+            d.remove_temp::<(i32,i32,i32)>(egui::Id::new("android.rail_bar"))).unwrap_or_default();
+        let state = (dark, left, right, color);
+        if self.last_bar != Some(state) {
             let _ = with_activity(&self.android, |env, activity| {
-                env.call_method(activity, "setBarTheme", "(Z)V", &[JValue::Bool(u8::from(dark))])?;
+                env.call_method(activity, "setBarTheme", "(ZIII)V", &[JValue::Bool(u8::from(dark)),
+                    JValue::Int(left), JValue::Int(right), JValue::Int(color)])?;
                 Ok(())
             });
+            self.last_bar = Some(state);
         }""")
