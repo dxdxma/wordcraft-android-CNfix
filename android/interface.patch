@@ -32,9 +32,19 @@
 +        }
          let window = self.windows.shown();
          let stale = |app: &WordApp| app.windows.shown() != window;
-@@ -152,4 +158,8 @@
+@@ -152,4 +158,18 @@
              });
++        #[cfg(not(target_os = "android"))]
          let out = shell.show(ui, self);
++        // The Android surface extends behind the system icons. Constrain the entire
++        // editor shell (including title, hit targets and ribbon) to the safe rect.
++        #[cfg(target_os = "android")]
++        let out = {
++            let safe = ui.ctx().content_rect().intersect(ui.max_rect());
++            if !self.ui.backstage && safe.is_positive() && safe.top() > ui.ctx().viewport_rect().top() {
++                shell.show_at(ui, safe, self)
++            } else { shell.show(ui, self) }
++        };
 +        #[cfg(target_os = "android")]
 +        if !self.ui.backstage && !stale(self) {
 +            self.backstage_state.paint_departure(ui);
