@@ -212,10 +212,21 @@ edit_android(java, anchor, """    private final int[] contentOrigin = new int[2]
     private int lastInsetLog = -1;
 
     private volatile int statusHeight;
+    private boolean extendFileRail;
     public int statusInsetPixels() { return statusHeight; }
 
-    public void setBarTheme(boolean dark) {
-        runOnUiThread(() -> applyBarTheme(dark));
+    public void setBarTheme(boolean dark, boolean fileRail) {
+        runOnUiThread(() -> {
+            applyBarTheme(dark);
+            if (extendFileRail == fileRail) return;
+            extendFileRail = fileRail;
+            ViewGroup content = (ViewGroup) findViewById(android.R.id.content);
+            if (content != null) {
+                fitSystemBars(content);
+                content.requestApplyInsets();
+                content.requestLayout();
+            }
+        });
     }
 
     @SuppressWarnings("deprecation")
@@ -267,7 +278,9 @@ edit_android(java, anchor, """    private final int[] contentOrigin = new int[2]
                 ? insets.getInsets(android.view.WindowInsets.Type.statusBars()).top : top;
         int caption = Build.VERSION.SDK_INT >= 30
                 ? insets.getInsets(android.view.WindowInsets.Type.captionBar()).top : 0;
-        int y = isInMultiWindowMode() || caption > 0 || status == 0 ? inset : 0;
+        // In the editor the SurfaceView itself starts below the status icons.
+        // Only a visible File rail can draw through the top inset.
+        int y = extendFileRail && !isInMultiWindowMode() && caption == 0 && status > 0 ? 0 : inset;
         statusHeight = inset - y;
         int r = Math.max(0, right - (decor.getWidth() - contentOrigin[0] - content.getWidth()));
         int b = Math.max(0, bottom - (decor.getHeight() - contentOrigin[1] - content.getHeight()));
@@ -1135,7 +1148,7 @@ edit_android(host, """        // Android's window library says nothing about the
             self.dark_read = Instant::now();""", """        if self.dark.is_none() {""")
 edit_android(host, "                self.dark = Some(dark);", """                self.dark = Some(dark);
                 ctx.data_mut(|d| d.insert_temp(egui::Id::new("android.system_dark"), dark));""")
-edit_android(host, "    last_theme: String,", """    last_bar: Option<bool>,
+edit_android(host, "    last_theme: String,", """    last_bar: Option<(bool, bool)>,
     last_theme: String,""")
 edit_android(host, "                last_theme: String::new(),", """                last_bar: None,
                 last_theme: String::new(),""")
@@ -1152,7 +1165,8 @@ edit_android(host, anchor, """        let rail_key = egui::Id::new("android.rail
         if self.last_bar.is_none() { ctx.request_repaint(); }
         let mut strip = ctx.viewport_rect();
         strip.max.y = ctx.content_rect().min.y;
-        if strip.is_positive() {
+        let file_rail = self.word.ui.backstage || rail.is_some();
+        if file_rail && strip.is_positive() {
             let paint = egui::Painter::new(ctx.clone(),
                 egui::LayerId::new(egui::Order::Foreground, egui::Id::new("android.status_background")), strip);
             paint.rect_filled(strip, 0.0, egui::Color32::from_gray(if dark { 32 } else { 245 }));
@@ -1162,12 +1176,14 @@ edit_android(host, anchor, """        let rail_key = egui::Id::new("android.rail
                 paint.rect_filled(strip, 0.0, color);
             }
         }
-        if self.last_bar != Some(dark) {
+        if self.last_bar != Some((dark, file_rail)) {
             if with_activity(&self.android, |env, activity| {
-                env.call_method(activity, "setBarTheme", "(Z)V", &[JValue::Bool(u8::from(dark))])?;
+                env.call_method(activity, "setBarTheme", "(ZZ)V", &[JValue::Bool(u8::from(dark)),
+                    JValue::Bool(u8::from(file_rail))])?;
                 Ok(())
             }).is_some() {
-                self.last_bar = Some(dark);
+                self.last_bar = Some((dark, file_rail));
+                ctx.request_repaint();
             }
         }""")
 anchor = "        self.filter_touch(ctx, raw);"
