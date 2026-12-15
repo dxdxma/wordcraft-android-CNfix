@@ -189,10 +189,14 @@ edit_android(java, anchor, anchor + """
 anchor = '                Log.i(TAG, "input layout installed; focused=" + ime.hasFocus());'
 edit_android(java, anchor, """                getWindow().takeSurface(null);
                 getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
-                if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(true);
+                if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
+                else {
+                    View decor = getWindow().getDecorView();
+                    decor.setSystemUiVisibility(decor.getSystemUiVisibility()
+                            | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+                }
                 getWindow().getDecorView().getViewTreeObserver().addOnGlobalLayoutListener(
                         () -> fitSystemBars(content));
-                getWindow().getDecorView().getOverlay().add(railBar);
                 applyBarTheme("dark".equals(systemTheme()));
                 content.requestApplyInsets();
 """ + anchor)
@@ -207,28 +211,15 @@ edit_android(java, anchor, """    private final int[] contentOrigin = new int[2]
     private final int[] documentOrigin = new int[2];
     private int lastInsetLog = -1;
 
-    private final android.graphics.drawable.ColorDrawable railBar = new android.graphics.drawable.ColorDrawable();
-    private int railLeft, railRight, statusHeight;
-    private Boolean appliedDark;
+    private volatile int statusHeight;
+    public int statusInsetPixels() { return statusHeight; }
 
-    public void setBarTheme(boolean dark, int left, int right, int color) {
-        runOnUiThread(() -> {
-            if (appliedDark == null || appliedDark != dark) applyBarTheme(dark);
-            railLeft = left;
-            railRight = right;
-            railBar.setColor(color);
-            positionRail();
-        });
-    }
-
-    private void positionRail() {
-        int x = documentOrigin[0];
-        railBar.setBounds(x + railLeft, 0, x + railRight, statusHeight);
+    public void setBarTheme(boolean dark) {
+        runOnUiThread(() -> applyBarTheme(dark));
     }
 
     @SuppressWarnings("deprecation")
     private void applyBarTheme(boolean dark) {
-        appliedDark = dark;
         int color = dark ? 0xff202020 : 0xfff5f5f5;
         android.view.Window window = getWindow();
         window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
@@ -270,7 +261,14 @@ edit_android(java, anchor, """    private final int[] contentOrigin = new int[2]
         content.getLocationInWindow(contentOrigin);
         View decor = getWindow().getDecorView();
         int x = Math.max(0, left - contentOrigin[0]);
-        int y = Math.max(0, top - contentOrigin[1]);
+        // Let both native views share a single origin. Keep the system caption outside.
+        int inset = Math.max(0, top - contentOrigin[1]);
+        int status = Build.VERSION.SDK_INT >= 30
+                ? insets.getInsets(android.view.WindowInsets.Type.statusBars()).top : top;
+        int caption = Build.VERSION.SDK_INT >= 30
+                ? insets.getInsets(android.view.WindowInsets.Type.captionBar()).top : 0;
+        int y = isInMultiWindowMode() || caption > 0 || status == 0 ? inset : 0;
+        statusHeight = inset - y;
         int r = Math.max(0, right - (decor.getWidth() - contentOrigin[0] - content.getWidth()));
         int b = Math.max(0, bottom - (decor.getHeight() - contentOrigin[1] - content.getHeight()));
         if (ime.getPaddingLeft()!=x || ime.getPaddingTop()!=y || ime.getPaddingRight()!=r || ime.getPaddingBottom()!=b) {
@@ -278,10 +276,6 @@ edit_android(java, anchor, """    private final int[] contentOrigin = new int[2]
             return;
         }
         nativeView.getLocationInWindow(documentOrigin);
-        statusHeight = Build.VERSION.SDK_INT >= 30
-                ? insets.getInsets(android.view.WindowInsets.Type.statusBars()).top
-                : (Build.VERSION.SDK_INT >= 24 && isInMultiWindowMode() ? 0 : top);
-        positionRail();
         int stamp = java.util.Arrays.hashCode(new int[]{documentOrigin[0],documentOrigin[1],nativeView.getWidth(),nativeView.getHeight(),top});
         if (stamp != lastInsetLog) {
             lastInsetLog = stamp;
@@ -1141,21 +1135,52 @@ edit_android(host, """        // Android's window library says nothing about the
             self.dark_read = Instant::now();""", """        if self.dark.is_none() {""")
 edit_android(host, "                self.dark = Some(dark);", """                self.dark = Some(dark);
                 ctx.data_mut(|d| d.insert_temp(egui::Id::new("android.system_dark"), dark));""")
-edit_android(host, "    last_theme: String,", """    last_bar: Option<(bool, i32, i32, i32)>,
+edit_android(host, "    last_theme: String,", """    last_bar: Option<bool>,
     last_theme: String,""")
 edit_android(host, "                last_theme: String::new(),", """                last_bar: None,
                 last_theme: String::new(),""")
 anchor = "        self.word.ui(ui);"
-edit_android(host, anchor, anchor + """
+edit_android(host, anchor, """        let rail_key = egui::Id::new("android.rail_bar");
+        if !self.word.ui.backstage {
+            ui.ctx().data_mut(|d| d.remove::<(f32, f32, egui::Color32)>(rail_key));
+        }
+""" + anchor + """
         let dark = self.word.ui_is_dark();
-        let (left, right, color) = ui.ctx().data_mut(|d|
-            d.remove_temp::<(i32,i32,i32)>(egui::Id::new("android.rail_bar"))).unwrap_or_default();
-        let state = (dark, left, right, color);
-        if self.last_bar != Some(state) {
-            let _ = with_activity(&self.android, |env, activity| {
-                env.call_method(activity, "setBarTheme", "(ZIII)V", &[JValue::Bool(u8::from(dark)),
-                    JValue::Int(left), JValue::Int(right), JValue::Int(color)])?;
+        let ctx = ui.ctx();
+        // A cached File page may not emit new paint entries on every pass.
+        let rail = ctx.data(|d| d.get_temp::<(f32, f32, egui::Color32)>(rail_key));
+        if self.last_bar.is_none() { ctx.request_repaint(); }
+        let mut strip = ctx.viewport_rect();
+        strip.max.y = ctx.content_rect().min.y;
+        if strip.is_positive() {
+            let paint = egui::Painter::new(ctx.clone(),
+                egui::LayerId::new(egui::Order::Foreground, egui::Id::new("android.status_background")), strip);
+            paint.rect_filled(strip, 0.0, egui::Color32::from_gray(if dark { 32 } else { 245 }));
+            if let Some((left, right, color)) = rail {
+                strip.min.x = left;
+                strip.max.x = right;
+                paint.rect_filled(strip, 0.0, color);
+            }
+        }
+        if self.last_bar != Some(dark) {
+            if with_activity(&self.android, |env, activity| {
+                env.call_method(activity, "setBarTheme", "(Z)V", &[JValue::Bool(u8::from(dark))])?;
                 Ok(())
-            });
-            self.last_bar = Some(state);
+            }).is_some() {
+                self.last_bar = Some(dark);
+            }
         }""")
+anchor = "        self.filter_touch(ctx, raw);"
+edit_android(host, anchor, """        // Physical Android pixels to egui points. The surface includes the strip,
+        // so touch coordinates need no additional status offset.
+        if let Some(top) = with_activity(&self.android, |env, activity|
+            env.call_method(activity, "statusInsetPixels", "()I", &[])?.i())
+        {
+            let scale = raw.viewports.get(&raw.viewport_id)
+                .and_then(|v| v.native_pixels_per_point)
+                .map_or_else(|| ctx.pixels_per_point(), |p| p * ctx.zoom_factor());
+            let mut safe = raw.safe_area_insets.unwrap_or_default();
+            safe.0.top = top as f32 / scale.max(0.01);
+            raw.safe_area_insets = Some(safe);
+        }
+""" + anchor)

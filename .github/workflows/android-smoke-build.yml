@@ -1,7 +1,7 @@
 name: WordCraft Android
 on:
   push:
-    branches: [android-integrated]
+    branches: [test/android-status-rail]
 permissions:
   contents: read
 env:
